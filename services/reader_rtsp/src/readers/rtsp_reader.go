@@ -15,13 +15,13 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/pion/rtp"
 
-	"reader_rtsp/domain/models"
+	"reader_rtsp/entities"
 )
 
 type frameDecoder interface {
 	Initialize() error
 	Decode([][]byte) ([]byte, error)
-	SetPolygonsMask([][]models.Point)
+	SetMasks([][]entities.Point)
 	ClearMask()
 	Close()
 }
@@ -46,7 +46,7 @@ type RTSPReader struct {
 	done      chan struct{}
 }
 
-func NewRTSPReader(cameraInfo *models.CameraInfoModel, maxFPS int, decoder frameDecoder, processFn func([]byte) (int, error)) (*RTSPReader, error) {
+func NewRTSPReader(cameraInfo *entities.Camera, maxFPS int, decoder frameDecoder, processFn func([]byte) (int, error)) (*RTSPReader, error) {
 	u, err := base.ParseURL(cameraInfo.Config.RTSPURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse RTSP URL: %w", err)
@@ -287,36 +287,36 @@ func (r *RTSPReader) processFrame(ctx context.Context) {
 	}
 }
 
-func (r *RTSPReader) applyMask(regions []models.CameraRegionEntity) {
-	if regions == nil || len(regions) <= 0 {
+func (r *RTSPReader) applyMask(masks []entities.Mask) {
+	if masks == nil || len(masks) <= 0 {
 		return
 	}
 
-	allPoints := [][]models.Point{}
-	for _, region := range regions {
-		if len(region.Points) < 3 {
+	allPoints := [][]entities.Point{}
+	for _, mask := range masks {
+		if len(mask.Points) < 3 {
 			continue
 		}
 
-		regionPoint := []models.Point{}
+		maskPoint := []entities.Point{}
 
-		for _, point := range region.Points {
-			regionPoint = append(regionPoint, models.Point{
+		for _, point := range mask.Points {
+			maskPoint = append(maskPoint, entities.Point{
 				X: point.X,
 				Y: point.Y,
 			})
 		}
 
-		allPoints = append(allPoints, regionPoint)
+		allPoints = append(allPoints, maskPoint)
 	}
 
 	if len(allPoints) > 0 {
-		r.h264Decoder.SetPolygonsMask(allPoints)
+		r.h264Decoder.SetMasks(allPoints)
 	}
 }
 
-func (r *RTSPReader) UpdateMask(regions []models.CameraRegionEntity) {
-	r.applyMask(regions)
+func (r *RTSPReader) UpdateMask(masks []entities.Mask) {
+	r.applyMask(masks)
 }
 
 func (r *RTSPReader) ClearMask() {

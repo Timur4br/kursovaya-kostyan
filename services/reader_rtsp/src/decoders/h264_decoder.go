@@ -110,19 +110,17 @@ import (
 	"sync"
 	"unsafe"
 
-	"reader_rtsp/domain/models"
+	"reader_rtsp/entities"
 )
 
 type H264Decoder struct {
 	codecCtx *C.AVCodecContext
-	width    int
-	height   int
 	quality  int // 1-100, bigger -> better
 
 	rgbBuffer *C.uint8_t
 	rgbSize   int
 
-	polygons    [][]models.Point
+	masks       [][]entities.Point
 	maskBitmap  *C.uint8_t
 	maskWidth   int
 	maskHeight  int
@@ -143,28 +141,22 @@ func NewH264Decoder(quality int) *H264Decoder {
 	return &H264Decoder{quality: quality}
 }
 
-func (d *H264Decoder) SetPolygonsMask(polygons [][]models.Point) {
+func (d *H264Decoder) SetMasks(masks [][]entities.Point) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.polygons = polygons
-	d.maskEnabled = len(polygons) > 0
+	d.masks = masks
+	d.maskEnabled = len(masks) > 0
 
-	if d.width > 0 && d.height > 0 {
-		d.rasterizeMaskLocked(d.width, d.height)
-	}
-}
-
-func (d *H264Decoder) ClearMask() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	d.maskEnabled = false
-	d.polygons = nil
+	// Следующий кадр построит маску заново даже при прежнем разрешении.
 	if d.maskBitmap != nil {
 		C.free(unsafe.Pointer(d.maskBitmap))
 		d.maskBitmap = nil
 	}
+}
+
+func (d *H264Decoder) ClearMask() {
+	d.SetMasks(nil)
 }
 
 func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
@@ -174,7 +166,7 @@ func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
 		d.maskBitmap = nil
 	}
 
-	if !d.maskEnabled || len(d.polygons) == 0 {
+	if !d.maskEnabled || len(d.masks) == 0 {
 		return
 	}
 
@@ -193,9 +185,9 @@ func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
 	C.memset(unsafe.Pointer(d.maskBitmap), 0, C.size_t(bitmapSize))
 
 	// Преобразуем полигоны в пиксельные координаты
-	pixelPolygons := make([][]image.Point, len(d.polygons))
-	for i, poly := range d.polygons {
-		pixelPolygons[i] = make([]image.Point, len(poly))
+	pixelMasks := make([][]image.Point, len(d.masks))
+	for i, poly := range d.masks {
+		pixelMasks[i] = make([]image.Point, len(poly))
 		for j, p := range poly {
 			px := int(p.X * float64(width))
 			py := int(p.Y * float64(height))
@@ -212,7 +204,7 @@ func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
 			if py >= height {
 				py = height - 1
 			}
-			pixelPolygons[i][j] = image.Pt(px, py)
+			pixelMasks[i][j] = image.Pt(px, py)
 		}
 	}
 
@@ -221,7 +213,7 @@ func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
 	goBitmap := make([]byte, bitmapSize)
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
-			if pointInAnyPolygon(x, y, pixelPolygons) {
+			if pointInAnyMask(x, y, pixelMasks) {
 				goBitmap[y*width+x] = 1
 			}
 		}
@@ -235,25 +227,25 @@ func (d *H264Decoder) rasterizeMaskLocked(width, height int) {
 }
 
 // Проверка точки в полигоне (ray casting)
-func pointInAnyPolygon(x, y int, polygons [][]image.Point) bool {
-	for _, polygon := range polygons {
-		if pointInPolygon(x, y, polygon) {
+func pointInAnyMask(x, y int, masks [][]image.Point) bool {
+	for _, mask := range masks {
+		if pointInMask(x, y, mask) {
 			return true
 		}
 	}
 	return false
 }
 
-func pointInPolygon(x, y int, polygon []image.Point) bool {
+func pointInMask(x, y int, mask []image.Point) bool {
 	inside := false
-	n := len(polygon)
+	n := len(mask)
 	if n < 3 {
 		return false
 	}
 
 	for i, j := 0, n-1; i < n; j, i = i, i+1 {
-		xi, yi := polygon[i].X, polygon[i].Y
-		xj, yj := polygon[j].X, polygon[j].Y
+		xi, yi := mask[i].X, mask[i].Y
+		xj, yj := mask[j].X, mask[j].Y
 
 		if yi == yj {
 			continue

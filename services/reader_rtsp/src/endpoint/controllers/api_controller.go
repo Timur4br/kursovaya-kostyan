@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"reader_rtsp/domain/models"
+	"reader_rtsp/entities"
 	"reader_rtsp/manager"
 )
 
@@ -22,18 +22,18 @@ func NewAPIController() *APIController {
 }
 
 func (c *APIController) AddCamera(ctx *gin.Context) {
-	var cameraInfo models.CameraInfoModel
-	err := ctx.ShouldBindJSON(&cameraInfo)
+	var camera entities.Camera
+	err := ctx.ShouldBindJSON(&camera)
 	if err != nil {
 		log.Printf("Error shouldBindJSON: %v", err)
 		ctx.Status(http.StatusBadRequest)
 		return
 	}
-	log.Printf("[%d] reader add camera", cameraInfo.ID)
+	log.Printf("[%d] reader add camera", camera.ID)
 
-	err = c.manager.AddCamera(&cameraInfo)
+	err = c.manager.AddCamera(&camera)
 	if err != nil {
-		log.Printf("[%d] reader add camera error=%v", cameraInfo.ID, err)
+		log.Printf("[%d] reader add camera error=%v", camera.ID, err)
 		ctx.Status(http.StatusInternalServerError)
 		return
 	}
@@ -41,96 +41,97 @@ func (c *APIController) AddCamera(ctx *gin.Context) {
 	ctx.Status(http.StatusCreated)
 }
 
-func (controller *APIController) DeleteCamera(c *gin.Context) {
-	cameraID, err := strconv.Atoi(c.Param("id"))
+func (c *APIController) DeleteCamera(ctx *gin.Context) {
+	cameraID, err := strconv.Atoi(ctx.Param("id"))
 	if err != nil {
 		log.Printf("Error converting camera id to int: %v", err)
-		c.Status(http.StatusBadRequest)
+		ctx.Status(http.StatusBadRequest)
 		return
 	}
 	log.Printf("[%d] reader delete camera", cameraID)
 
-	err = controller.manager.DeleteCamera(cameraID)
+	err = c.manager.DeleteCamera(cameraID)
 	if err != nil {
+		// TODO: handle custom error type for camera not found
 		log.Printf("[%d] reader delete camera error=%v", cameraID, err)
-		c.Status(http.StatusInternalServerError)
+		ctx.Status(http.StatusInternalServerError)
 		return
 	}
 
-	c.Status(http.StatusOK)
+	ctx.Status(http.StatusOK)
 }
 
-func (controller *APIController) GetCount(c *gin.Context) {
-	count := controller.manager.GetLength()
+func (c *APIController) GetCount(ctx *gin.Context) {
+	count := c.manager.GetLength()
 	log.Printf("Response Body: %v", count)
-	c.JSON(http.StatusOK, count)
+	ctx.JSON(http.StatusOK, count)
 }
 
-func (controller *APIController) GetCameraList(c *gin.Context) {
-	cameras := controller.manager.GetCameraList()
-	c.JSON(http.StatusOK, cameras)
+func (c *APIController) GetCameraList(ctx *gin.Context) {
+	cameras := c.manager.GetCameraList()
+	ctx.JSON(http.StatusOK, cameras)
 }
 
-func (controller *APIController) GetCamera(c *gin.Context) {
-	cameraID, err := strconv.Atoi(c.Param("id"))
+func (c *APIController) GetCamera(ctx *gin.Context) {
+	cameraID, err := strconv.Atoi(ctx.Param("id"))
 	if err != nil {
 		log.Printf("Error converting id to int: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
 		return
 	}
-	camera := controller.manager.GetCamera(cameraID)
+	camera := c.manager.GetCamera(cameraID)
 	if camera == nil {
 		log.Println("Camera not found")
-		c.JSON(http.StatusNotFound, nil)
+		ctx.JSON(http.StatusNotFound, nil)
 		return
 	}
-	c.JSON(http.StatusOK, camera)
+	ctx.JSON(http.StatusOK, camera)
 }
 
-func (controller *APIController) UpdateMask(c *gin.Context) {
-	cameraID, err := strconv.Atoi(c.Param("id"))
+func (c *APIController) UpdateMask(ctx *gin.Context) {
+	cameraID, err := strconv.Atoi(ctx.Param("id"))
 	if err != nil {
 		log.Printf("Error converting id to int: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
 		return
 	}
 
-	regions := []models.CameraRegionEntity{}
-	err = c.ShouldBindJSON(&regions)
+	masks := []entities.Mask{}
+	err = ctx.ShouldBindJSON(&masks)
 	if err != nil {
-		log.Printf("Error unmarshal regions: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid regions object"})
+		log.Printf("Error unmarshal masks: %v", err)
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid masks object"})
 		return
 	}
 
-	controller.manager.UpdateMask(cameraID, regions)
-	c.Status(http.StatusOK)
+	c.manager.UpdateMask(cameraID, masks)
+	ctx.Status(http.StatusOK)
 }
 
-func (controller *APIController) ClearMask(c *gin.Context) {
-	cameraID, err := strconv.Atoi(c.Param("id"))
+func (c *APIController) ClearMask(ctx *gin.Context) {
+	cameraID, err := strconv.Atoi(ctx.Param("id"))
 	if err != nil {
 		log.Printf("Error converting id to int: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
 		return
 	}
 
-	controller.manager.ClearMask(cameraID)
-	c.Status(http.StatusOK)
+	c.manager.ClearMask(cameraID)
+	ctx.Status(http.StatusOK)
 }
 
-func (controller *APIController) GetReaderFPS(c *gin.Context) {
-	cameraID, err := strconv.Atoi(c.Param("id"))
+func (c *APIController) GetReaderFPS(ctx *gin.Context) {
+	cameraID, err := strconv.Atoi(ctx.Param("id"))
 	if err != nil {
 		log.Printf("Error converting id to int: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "ID must be a number"})
 		return
 	}
 
-	fps := controller.manager.GetReaderFPS(cameraID)
+	fps := c.manager.GetReaderFPS(cameraID)
 	if fps == -1 {
-		c.Status(http.StatusNotFound)
+		ctx.Status(http.StatusNotFound)
 		return
 	}
-	c.JSON(http.StatusOK, fps)
+	ctx.JSON(http.StatusOK, fps)
 }

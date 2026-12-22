@@ -7,13 +7,9 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/go-redis/redis"
 	"github.com/vmihailenco/msgpack/v5"
-)
 
-type Snapshot struct {
-	CameraID int    `json:"camera_id" msgpack:"camera_id"`
-	Img      []byte `json:"img" msgpack:"img"`
-	DateTime string `json:"date_time" msgpack:"date_time"`
-}
+	"reader_rtsp/entities"
+)
 
 type DragonflySender struct {
 	dragonflyClient *redis.Client
@@ -30,23 +26,27 @@ func NewDragonflySender(dbUrl string, queueName string) *DragonflySender {
 	}
 }
 
-func (sender *DragonflySender) SendSnapshot(cameraID int, img []byte) (int64, error) {
+func (s *DragonflySender) SendImage(cameraID int, img []byte) (int64, error) {
 	err := validateImageFormat(img)
 	if err != nil {
 		return 0, err
 	}
-	return sender.putData(&Snapshot{cameraID, img, time.Now().Format(time.RFC3339Nano)})
+	return s.putData(&entities.Image{
+		CameraID: cameraID,
+		Img:      img,
+		DateTime: time.Now().Format(time.RFC3339Nano),
+	})
 }
 
-func (sender *DragonflySender) putData(data interface{}) (int64, error) {
+func (s *DragonflySender) putData(data interface{}) (int64, error) {
 	jsonData, err := msgpack.Marshal(&data)
 	if err != nil {
-		return 0, fmt.Errorf("error marshal snapshot: %w", err)
+		return 0, fmt.Errorf("error marshal image: %w", err)
 	}
 
-	queueLength, err := sender.dragonflyClient.RPush(sender.queueName, jsonData).Result()
+	queueLength, err := s.dragonflyClient.RPush(s.queueName, jsonData).Result()
 	if err != nil {
-		return 0, fmt.Errorf("error send snapshot: %w", err)
+		return 0, fmt.Errorf("error send image: %w", err)
 	}
 	return queueLength, err
 }

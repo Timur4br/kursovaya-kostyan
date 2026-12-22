@@ -15,16 +15,16 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/liberrors"
 	"github.com/pion/rtp"
 
-	"reader_rtsp/domain/models"
+	"reader_rtsp/entities"
 )
 
 type testDecoder struct{}
 
-func (testDecoder) Initialize() error                { return nil }
-func (testDecoder) Close()                           {}
-func (testDecoder) SetPolygonsMask([][]models.Point) {}
-func (testDecoder) ClearMask()                       {}
-func (testDecoder) Decode([][]byte) ([]byte, error)  { return []byte{1}, nil }
+func (testDecoder) Initialize() error               { return nil }
+func (testDecoder) Close()                          {}
+func (testDecoder) SetMasks([][]entities.Point)     {}
+func (testDecoder) ClearMask()                      {}
+func (testDecoder) Decode([][]byte) ([]byte, error) { return []byte{1}, nil }
 
 type stageDecoder struct{ testDecoder }
 
@@ -41,7 +41,7 @@ func (stageDecoder) Decode(au [][]byte) ([]byte, error) {
 
 func TestFrameStageCounters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		camera := &models.CameraInfoModel{ID: 8, Config: models.Config{RTSPURL: "rtsp://localhost/test"}}
+		camera := &entities.Camera{ID: 8, Config: entities.Config{RTSPURL: "rtsp://localhost/test"}}
 		r, err := NewRTSPReader(camera, 5, stageDecoder{}, func(jpeg []byte) (int, error) {
 			if jpeg[0] == 3 {
 				return 0, errors.New("send timeout")
@@ -114,7 +114,7 @@ func newTestReader(t *testing.T) (*RTSPReader, net.Listener) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	camera := &models.CameraInfoModel{ID: 8, Config: models.Config{RTSPURL: "rtsp://" + listener.Addr().String() + "/test"}}
+	camera := &entities.Camera{ID: 8, Config: entities.Config{RTSPURL: "rtsp://" + listener.Addr().String() + "/test"}}
 	r, err := NewRTSPReader(camera, 20, testDecoder{}, func([]byte) (int, error) { return 1, nil })
 	if err != nil {
 		t.Fatal(err)

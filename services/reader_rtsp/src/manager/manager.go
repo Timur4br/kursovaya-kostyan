@@ -3,13 +3,14 @@ package manager
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"reader_rtsp/decoders"
-	"reader_rtsp/domain/models"
+	"reader_rtsp/entities"
 	"reader_rtsp/readers"
 	"reader_rtsp/senders"
 )
@@ -17,9 +18,9 @@ import (
 type Manager struct {
 	mapLength int32
 
-	mappingIDToInfo   map[int]*models.CameraInfoModel
+	mappingIDToInfo   map[int]*entities.Camera
 	mappingIDToReader map[int]*readers.RTSPReader
-	mappingIDToSender map[int]*senders.SnapshotSender
+	mappingIDToSender map[int]*senders.ImageSender
 
 	dragonflySender *senders.DragonflySender
 
@@ -31,9 +32,9 @@ type Manager struct {
 
 func NewManager() *Manager {
 	manager := &Manager{
-		mappingIDToInfo:   make(map[int]*models.CameraInfoModel),
+		mappingIDToInfo:   make(map[int]*entities.Camera),
 		mappingIDToReader: make(map[int]*readers.RTSPReader),
-		mappingIDToSender: make(map[int]*senders.SnapshotSender),
+		mappingIDToSender: make(map[int]*senders.ImageSender),
 
 		defaultFPS: 5,
 
@@ -51,29 +52,29 @@ func NewManager() *Manager {
 	return manager
 }
 
-func (m *Manager) AddCamera(cameraInfo *models.CameraInfoModel) error {
+func (m *Manager) AddCamera(camera *entities.Camera) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, exists := m.mappingIDToReader[cameraInfo.ID]
+	_, exists := m.mappingIDToReader[camera.ID]
 	if exists {
-		return fmt.Errorf("duplicate camera with id=%d", cameraInfo.ID)
+		return fmt.Errorf("duplicate camera with id=%d", camera.ID)
 	}
-	if cameraInfo.Config.RTSPURL == "" {
+	if camera.Config.RTSPURL == "" {
 		return fmt.Errorf("empty rtsp url")
 	}
-	if cameraInfo.Config.FPS == nil {
-		cameraInfo.Config.FPS = &m.defaultFPS
+	if camera.Config.FPS == nil {
+		camera.Config.FPS = &m.defaultFPS
 	}
 
-	snapshotSender := senders.NewSnapshotSender(cameraInfo, m.dragonflySender)
-	cameraReader, err := readers.NewRTSPReader(cameraInfo, *cameraInfo.Config.FPS, decoders.NewH264Decoder(75), snapshotSender.Send)
+	imageSender := senders.NewImageSender(camera, m.dragonflySender)
+	cameraReader, err := readers.NewRTSPReader(camera, *camera.Config.FPS, decoders.NewH264Decoder(75), imageSender.Send)
 	if err != nil {
 		return fmt.Errorf("error create reader: %w", err)
 	}
 
-	m.mappingIDToInfo[cameraInfo.ID] = cameraInfo
-	m.mappingIDToReader[cameraInfo.ID] = cameraReader
-	m.mappingIDToSender[cameraInfo.ID] = snapshotSender
+	m.mappingIDToInfo[camera.ID] = camera
+	m.mappingIDToReader[camera.ID] = cameraReader
+	m.mappingIDToSender[camera.ID] = imageSender
 	atomic.AddInt32(&m.mapLength, 1)
 	m.wg.Add(1)
 
@@ -86,35 +87,35 @@ func (m *Manager) GetLength() int32 {
 	return atomic.LoadInt32(&m.mapLength)
 }
 
-func (m *Manager) GetCamera(cameraID int) *models.CameraInfoWebModel {
+func (m *Manager) GetCamera(cameraID int) *entities.Camera {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	cameraInfo, exists := m.mappingIDToInfo[cameraID]
+	camera, exists := m.mappingIDToInfo[cameraID]
 	if !exists {
 		return nil
 	}
 
-	return &models.CameraInfoWebModel{
-		ID:          cameraInfo.ID,
-		NetworkData: cameraInfo.NetworkData,
-		Config:      cameraInfo.Config,
-		Regions:     cameraInfo.Regions,
-		Status:      m.mappingIDToReader[cameraInfo.ID].GetStatus(),
+	return &entities.Camera{
+		ID:          camera.ID,
+		NetworkData: camera.NetworkData,
+		Config:      camera.Config,
+		Regions:     camera.Regions,
+		Status:      m.mappingIDToReader[camera.ID].GetStatus(),
 	}
 }
 
-func (m *Manager) GetCameraList() []models.CameraInfoWebModel {
+func (m *Manager) GetCameraList() []entities.Camera {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	camerasInfo := make([]models.CameraInfoWebModel, 0)
-	for _, cameraInfo := range m.mappingIDToInfo {
-		camerasInfo = append(camerasInfo, models.CameraInfoWebModel{
-			ID:          cameraInfo.ID,
-			NetworkData: cameraInfo.NetworkData,
-			Config:      cameraInfo.Config,
-			Regions:     cameraInfo.Regions,
-			Status:      m.mappingIDToReader[cameraInfo.ID].GetStatus(),
+	camerasInfo := make([]entities.Camera, 0)
+	for _, camera := range m.mappingIDToInfo {
+		camerasInfo = append(camerasInfo, entities.Camera{
+			ID:          camera.ID,
+			NetworkData: camera.NetworkData,
+			Config:      camera.Config,
+			Regions:     camera.Regions,
+			Status:      m.mappingIDToReader[camera.ID].GetStatus(),
 		})
 	}
 	return camerasInfo
@@ -129,6 +130,9 @@ func (m *Manager) DeleteCamera(cameraID int) error {
 		cameraExists = true
 		m.mappingIDToReader[cameraID].StopProcess()
 		delete(m.mappingIDToReader, cameraID)
+	} else {
+		// TODO: replace with custom error type
+		return fmt.Errorf("camera with id %d doesn't exists", cameraID)
 	}
 	if m.mappingIDToSender[cameraID] != nil {
 		delete(m.mappingIDToSender, cameraID)
@@ -145,23 +149,26 @@ func (m *Manager) DeleteCamera(cameraID int) error {
 	}
 }
 
-func (m *Manager) UpdateMask(cameraID int, regions []models.CameraRegionEntity) {
-	m.mu.RLock()
-	reader, exists := m.mappingIDToReader[cameraID]
-	m.mu.RUnlock()
+func (m *Manager) UpdateMask(cameraID int, regions []entities.Mask) {
+	// Ридер пропускает обновление, если нет ни одного полигона.
+	if !slices.ContainsFunc(regions, func(mask entities.Mask) bool { return len(mask.Points) >= 3 }) {
+		return
+	}
 
-	if exists {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if reader, exists := m.mappingIDToReader[cameraID]; exists {
 		reader.UpdateMask(regions)
+		m.mappingIDToInfo[cameraID].Regions = regions
 	}
 }
 
 func (m *Manager) ClearMask(cameraID int) {
-	m.mu.RLock()
-	reader, exists := m.mappingIDToReader[cameraID]
-	m.mu.RUnlock()
-
-	if exists {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if reader, exists := m.mappingIDToReader[cameraID]; exists {
 		reader.ClearMask()
+		m.mappingIDToInfo[cameraID].Regions = nil
 	}
 }
 

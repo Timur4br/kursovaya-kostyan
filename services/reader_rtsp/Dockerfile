@@ -15,9 +15,7 @@ WORKDIR /build
 
 COPY src/go.mod src/go.sum ./
 
-RUN --mount=type=secret,id=gl_registry_token,env=GL_AUTH_TOKEN \
-    git config --global url."https://oauth2:${GL_AUTH_TOKEN}@slab.k-telecom.org/".insteadOf "https://slab.k-telecom.org/" && \
-    go mod download
+RUN go mod download
 
 COPY src/ ./
 

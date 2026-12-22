@@ -11,7 +11,6 @@ require (
 	github.com/pion/rtp v1.10.2
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	github.com/zsais/go-gin-prometheus v1.0.2
-	slab.k-telecom.org/ml_group/common/kt_toolkit_go.git v0.4.8
 )
 
 require (

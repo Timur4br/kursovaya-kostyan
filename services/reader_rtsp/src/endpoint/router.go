@@ -8,8 +8,6 @@ import (
 
 	ginprometheus "github.com/zsais/go-gin-prometheus"
 
-	"slab.k-telecom.org/ml_group/common/kt_toolkit_go.git/gin/middlewares"
-
 	"reader_rtsp/endpoint/controllers"
 )
 
@@ -27,7 +25,7 @@ func NewRouter() Router {
 		Subsystem: "gin",
 	})
 
-	router.Use(p.HandlerFunc(), middlewares.LoggingMiddleware(), middlewares.RecoveryToLogs())
+	router.Use(p.HandlerFunc(), LoggingMiddleware(), RecoveryToLogs())
 	cameraGroup := router.Group("/camera")
 	{
 		cameraGroup.POST("", apiController.AddCamera)
@@ -48,4 +46,24 @@ func NewRouter() Router {
 		})
 	}
 	return Router{Router: router}
+}
+
+func LoggingMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		log.Printf("%s %s", c.Request.Method, c.Request.URL.RequestURI())
+		c.Next()
+		log.Printf("Response status code: %d", c.Writer.Status())
+	}
+}
+
+func RecoveryToLogs() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if err := recover(); err != nil {
+				log.Printf("Panic was recovered: %v", err)
+				c.AbortWithStatus(http.StatusInternalServerError)
+			}
+		}()
+		c.Next()
+	}
 }
