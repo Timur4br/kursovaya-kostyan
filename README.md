@@ -9,16 +9,24 @@
 
 При запуске `docker compose up --build -d` веб-панель доступна по
 `http://localhost:8088`. Порт можно изменить через `WEB_PORT` в `.env`.
-Подробности настройки и проверки: [services/web/README.md](services/web/README.md).
+Настройка панели описана в [services/web/README.md](services/web/README.md).
 
+## Распознавание объектов
 
-Сервис хранения данных системы поиска предметов по камерам. Проект содержит PostgreSQL с pgvector и API на Go: аккаунты, обнаруженные люди и предметы, камеры, места, события, видеофрагменты, траектории и историю запросов пользователя.
+`reader_rtsp` передаёт JPEG через очередь `images` в Dragonfly. Python-сервис
+`object_recognition` распознаёт предметы, записывает появление, перемещение и
+исчезновение в PostgreSQL и сохраняет полные кадры в MinIO.
 
-API предоставляет создание, чтение по ID, полное обновление и удаление записей. Распознавание видео, генерация ответов, авторизация и пользовательский интерфейс относятся к отдельным компонентам системы.
+Добавьте камеру в веб-панели или через API. Для распознавания отдельно
+зарегистрируйте H.264-поток в [ридере](services/reader_rtsp/README.md)
+с тем же ID. После перезапуска ридера потоки нужно зарегистрировать заново.
+Шлюз сохраняет `camera.fps` в PostgreSQL. Лимит отправки JPEG задаётся
+отдельно при регистрации потока в ридере.
 
 ## Требования
 
-Docker Desktop с запущенным Linux Engine и Docker Compose v2. Все компоненты собираются и запускаются в Docker; устанавливать Go и PostgreSQL на компьютер не требуется.
+Docker Desktop с запущенным Linux Engine и Docker Compose v2. Для первой
+сборки нужен интернет, чтобы получить зависимости и веса моделей.
 
 ## Запуск
 
@@ -30,7 +38,10 @@ Docker Desktop с запущенным Linux Engine и Docker Compose v2. Все
    | `POSTGRES_DB` | Имя базы, например `coursework` |
    | `POSTGRES_USER` | Имя пользователя БД, например `coursework` |
    | `POSTGRES_PASSWORD` | Свой непустой пароль |
-   | `API_PORT` | Свободный HTTP-порт, например `18080` |
+   | `POSTGRES_DATA_FOLDER` | Каталог данных PostgreSQL |
+   | `HOST_LOGS_PATH` | Абсолютный путь к существующему каталогу логов |
+   | `MINIO_ROOT_PASSWORD` | Свой пароль для MinIO от 8 символов |
+   | `API_PORT` | Свободный HTTP-порт, например `8080` |
 
 3. В терминале из корня проекта выполнить:
 
@@ -38,35 +49,23 @@ Docker Desktop с запущенным Linux Engine и Docker Compose v2. Все
    docker compose up --build -d --wait --wait-timeout 120
    ```
 
-4. Открыть `http://127.0.0.1:18080/readyz`, подставив выбранный порт. Готовый сервис отвечает:
-
-   ```json
-   {"service":"api_gateway","status":"ready"}
-   ```
-
-Проверка процесса доступна по `/healthz`, контракт API — по `/openapi.json`. Отдельной веб-страницы на `/` нет.
+4. Открыть `http://127.0.0.1:8080/health`, подставив выбранный `API_PORT`.
+   API возвращает `{"status":"ok"}`. Контракт доступен по `/swagger/index.html`.
 
 ## API
 
-Для каждой сущности доступны четыре операции. Например, для человека:
+Журнал камеры с ID 1 можно получить через API.
 
 ```http
-POST   /person
-GET    /person/:id
-PUT    /person/:id
-DELETE /person/:id
+GET /api/event/list?camera_id=1&limit=20&offset=0
+GET /api/event/count?camera_id=1&type=moved
+GET /api/event/:uuid
+GET /api/object/:id
 ```
 
-Для создания аккаунта:
-
-```http
-POST /user
-Content-Type: application/json
-
-{"username":"timur","name":"Тимур"}
-```
-
-Подробности полей, обновления и ошибок: [docs/api.md](docs/api.md). Сущности и связи базы: [docs/schema.md](docs/schema.md).
+Маршруты камер, объектов и событий описаны в
+[проверках API](services/api_gateway/TESTING.md). Таблицы создаются
+из [scripts/init-db.sql](scripts/init-db.sql).
 
 ## Устройство проекта
 
@@ -77,45 +76,36 @@ Gin handler → controller сущности → service сущности → dbD
 Handler разбирает HTTP-запрос. Controller вызывает сервис. Service проверяет правила данных. dbDAO выполняет параметризованные SQL-запросы. Для каждой сущности предусмотрены отдельные handler, controller и service с методами Create, Get, Update и Delete.
 
 ```text
-docker-compose.yaml                  Контейнеры, зависимости и volume
-.env.sample                          Ключи настроек без значений
-scripts/init-db.sql                  Инициализация расширения vector
-migrations/                          SQL-миграции Goose
-services/api_gateway/
-  cmd/gateway/                       Запуск приложения и миграций
-  internal/models/                   Модели данных
-  internal/dto/                      Входные данные API
-  internal/handlers/                 HTTP-хендлеры Gin
-  internal/controllers/              Контроллеры сущностей
-  internal/services/                 Сервисы сущностей
-  internal/dao/                      Доступ к PostgreSQL
-  internal/httpapi/                  Маршруты и контракт API
-docs/                                Документация
+services/reader_rtsp/                Чтение H.264, JPEG и отправка в Dragonfly
+services/object_recognition/         Детекция, сопоставление и запись событий
+services/api_gateway/                HTTP API камер, объектов и событий
+services/web/                        Веб-панель и просмотр потоков
+docker-compose.yaml                  Основные сервисы и хранилища
+docker-compose.gpu.yaml              Дополнительная конфигурация NVIDIA
+docker-compose.test.yaml             Изолированные проверки
 ```
 
 ## Контейнеры и данные
 
-- `db` — PostgreSQL 17 с pgvector; данные сохраняются в именованном Docker volume.
-- `migrate` — одноразовая задача применения миграций; успешное завершение с кодом 0 является штатным.
+- `db` — PostgreSQL 17 с pgvector в каталоге `POSTGRES_DATA_FOLDER`.
+- `minio` хранит JPEG в именованном томе `minio_data`.
 - `api_gateway` — Go-сервис, запускающийся после готовности базы и успешных миграций.
-- `tests` — профиль для автоматических проверок.
 
-HTTP-порт доступен на компьютере через `127.0.0.1`; порт базы на хост не публикуется. `.env` не загружается в Git и не включается в образ. Пароль в уже созданной базе не меняется автоматически при редактировании `.env`.
+`.env` не загружается в Git и не включается в образ. Пароль в уже созданной базе не меняется автоматически при редактировании `.env`.
 
-Образ pgvector устанавливает расширение для хранения и сравнения векторов. Получение векторов моделью и векторный поиск через API в проект пока не входят.
+В `events.embedding` хранятся 512 признаков ResNet-18. Векторного поиска через API пока нет.
 
 ## Проверки и управление
 
 ```sh
-docker compose --profile test run --build --rm tests
+docker compose -f docker-compose.test.yaml run --build --rm tests
+docker compose -f docker-compose.test.yaml --profile recognition run --build --rm recognition_tests
+docker compose -f docker-compose.test.yaml --profile recognition down
 docker compose logs -f api_gateway
-docker compose logs migrate
 docker compose ps -a
 docker compose down
 ```
 
-Для полной проверки запуска, миграций, API и сохранения данных после перезапуска на Windows можно открыть `Verify.cmd`; на Linux/macOS выполнить `sh scripts/verify.sh`. Оба способа используют Docker.
-
-`docker compose down` сохраняет volume. При обновлении кода повторить запуск с `--build`. Схема изменяется новыми миграциями, а не повторным редактированием init-скрипта. Перед обновлением ценных данных нужна резервная копия.
-
-Конфигурация рассчитана на локальную разработку: вход пользователей и разграничение доступа ещё не реализованы.
+`docker compose down` сохраняет данные PostgreSQL и том MinIO. При обновлении
+кода повторите запуск с `--build`. Для резервной копии истории нужны и база,
+и снимки из MinIO.
