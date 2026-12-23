@@ -3,6 +3,8 @@
 !.env.sample
 .runtime/
 .local/
+__pycache__/
+.venv/
 bin/
 coverage.out
 *.log

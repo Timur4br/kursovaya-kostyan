@@ -6,6 +6,8 @@ definitions:
       created_at:
         type: string
       fps:
+        maximum: 32767
+        minimum: 1
         type: integer
       id:
         type: integer
@@ -24,6 +26,10 @@ definitions:
     properties:
       comment:
         type: string
+      fps:
+        maximum: 32767
+        minimum: 1
+        type: integer
       ip:
         minLength: 1
         type: string
@@ -38,6 +44,12 @@ definitions:
     type: object
   entities.Event:
     properties:
+      bbox:
+        description: Normalized [left, top, right, bottom] coordinates in the full
+          frame.
+        items:
+          type: number
+        type: array
       camera_id:
         type: integer
       confidence:
@@ -51,6 +63,8 @@ definitions:
       object_id:
         type: integer
       photo_uuid:
+        type: string
+      track_id:
         type: string
       type:
         type: string

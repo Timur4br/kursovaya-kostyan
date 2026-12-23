@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/lib/pq"
 	"github.com/pgvector/pgvector-go"
 
 	"api_gateway/entities"
@@ -21,13 +22,14 @@ func NewEventDAO(db *sql.DB) *EventDAO {
 
 func (d *EventDAO) CreateEvent(event *entities.Event) (string, error) {
 	query := fmt.Sprintf(`
-	INSERT INTO %s (camera_id, object_id, type, confidence, embedding, photo_uuid)
-	VALUES ($1, $2, $3, $4, $5, $6)
+	INSERT INTO %s (camera_id, object_id, type, confidence, embedding, photo_uuid, track_id, bbox)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	RETURNING uuid
 	`, d.tableName)
 
 	var uuid string
-	err := d.db.QueryRow(query, event.CameraID, event.ObjectID, event.Type, event.Confidence, pgvector.NewVector(event.Embedding), event.PhotoUUID).Scan(&uuid)
+	err := d.db.QueryRow(query, event.CameraID, event.ObjectID, event.Type, event.Confidence,
+		pgvector.NewVector(event.Embedding), event.PhotoUUID, event.TrackID, pq.Array(event.BBox)).Scan(&uuid)
 	if err != nil {
 		log.Printf("Error create event query: %v", err)
 		return "", err
@@ -38,7 +40,8 @@ func (d *EventDAO) CreateEvent(event *entities.Event) (string, error) {
 func scanEvent(row interface{ Scan(...any) error }) (*entities.Event, error) {
 	event := &entities.Event{}
 	var embedding pgvector.Vector
-	err := row.Scan(&event.UUID, &event.CameraID, &event.ObjectID, &event.Type, &event.Confidence, &embedding, &event.PhotoUUID, &event.CreatedAt, &event.UpdatedAt)
+	err := row.Scan(&event.UUID, &event.CameraID, &event.ObjectID, &event.Type, &event.Confidence,
+		&embedding, &event.PhotoUUID, &event.TrackID, pq.Array(&event.BBox), &event.CreatedAt, &event.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +51,7 @@ func scanEvent(row interface{ Scan(...any) error }) (*entities.Event, error) {
 
 func (d *EventDAO) GetEventByUUID(uuid string) (*entities.Event, error) {
 	query := fmt.Sprintf(`
-	SELECT uuid, camera_id, object_id, type, confidence, embedding, photo_uuid, created_at, updated_at
+	SELECT uuid, camera_id, object_id, type, confidence, embedding, photo_uuid, track_id, bbox, created_at, updated_at
 	FROM %s
 	WHERE uuid = $1
 	`, d.tableName)
@@ -63,7 +66,7 @@ func (d *EventDAO) GetEventByUUID(uuid string) (*entities.Event, error) {
 
 func (d *EventDAO) GetEventList(limit, offset int, filter *entities.Filter) ([]entities.Event, error) {
 	query := fmt.Sprintf(`
-	SELECT uuid, camera_id, object_id, type, confidence, embedding, photo_uuid, created_at, updated_at
+	SELECT uuid, camera_id, object_id, type, confidence, embedding, photo_uuid, track_id, bbox, created_at, updated_at
 	FROM %s
 	`, d.tableName)
 	var args []interface{}
@@ -113,13 +116,16 @@ func (d *EventDAO) UpdateEvent(event *entities.Event) error {
 	    confidence = $5,
 	    embedding = $6,
 	    photo_uuid = $7,
+	    track_id = $8,
+	    bbox = $9,
 	    updated_at = NOW()
 	WHERE uuid = $1
 	RETURNING uuid
 	`, d.tableName)
 
 	var uuid string
-	err := d.db.QueryRow(query, event.UUID, event.CameraID, event.ObjectID, event.Type, event.Confidence, pgvector.NewVector(event.Embedding), event.PhotoUUID).Scan(&uuid)
+	err := d.db.QueryRow(query, event.UUID, event.CameraID, event.ObjectID, event.Type, event.Confidence,
+		pgvector.NewVector(event.Embedding), event.PhotoUUID, event.TrackID, pq.Array(event.BBox)).Scan(&uuid)
 	if err != nil {
 		log.Printf("Error update event: %v", err)
 		return err

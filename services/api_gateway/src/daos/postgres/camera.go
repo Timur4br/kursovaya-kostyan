@@ -25,19 +25,23 @@ func NewCameraDAO(db *sql.DB) *CameraDAO {
 }
 
 func (d *CameraDAO) CreateCamera(camera *entities.Camera) (int, error) {
+	args := []any{camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled}
+	fps := "DEFAULT"
+	if camera.FPS != nil {
+		fps = "$6"
+		args = append(args, *camera.FPS)
+	}
 	query := fmt.Sprintf(`
 	INSERT
 		INTO %s
-		(comment, stream_url, ip, http_port, is_enabled)
+		(comment, stream_url, ip, http_port, is_enabled, fps)
 	VALUES
-		($1, $2, $3, $4, $5)
+		($1, $2, $3, $4, $5, %s)
 	RETURNING id
-	`, d.tableName)
+	`, d.tableName, fps)
 
 	var id int
-	err := d.db.QueryRow(query,
-		camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled,
-	).Scan(&id)
+	err := d.db.QueryRow(query, args...).Scan(&id)
 	if err != nil {
 		log.Printf("Error create camera query: %v", err)
 		return 0, err
@@ -49,7 +53,7 @@ func (d *CameraDAO) CreateCamera(camera *entities.Camera) (int, error) {
 func (d *CameraDAO) GetCameraByID(id int) (*entities.Camera, error) {
 	query := fmt.Sprintf(`
 	SELECT
-		id, COALESCE(comment, ''), COALESCE(stream_url, ''), ip, http_port, is_enabled, created_at, updated_at
+		id, COALESCE(comment, ''), COALESCE(stream_url, ''), ip, http_port, fps, is_enabled, created_at, updated_at
 	FROM
 		%s AS t
 	WHERE
@@ -58,7 +62,7 @@ func (d *CameraDAO) GetCameraByID(id int) (*entities.Camera, error) {
 
 	camera := &entities.Camera{}
 	err := d.db.QueryRow(query, id).Scan(
-		&camera.ID, &camera.Comment, &camera.StreamURL, &camera.IP, &camera.Port, &camera.IsEnabled, &camera.CreatedAt, &camera.UpdatedAt,
+		&camera.ID, &camera.Comment, &camera.StreamURL, &camera.IP, &camera.Port, &camera.FPS, &camera.IsEnabled, &camera.CreatedAt, &camera.UpdatedAt,
 	)
 	if err != nil {
 		log.Printf("Error get camera by [id=%d]: %v", id, err)
@@ -71,7 +75,7 @@ func (d *CameraDAO) GetCameraByID(id int) (*entities.Camera, error) {
 func (d *CameraDAO) GetCameraList(limit, offset int, filter *entities.Filter) ([]entities.Camera, error) {
 	query := fmt.Sprintf(`
 	SELECT
-		id, COALESCE(comment, ''), COALESCE(stream_url, ''), ip, http_port, is_enabled, created_at, updated_at
+		id, COALESCE(comment, ''), COALESCE(stream_url, ''), ip, http_port, fps, is_enabled, created_at, updated_at
 	FROM
 		%s AS c
 	`, d.tableName)
@@ -96,7 +100,7 @@ func (d *CameraDAO) GetCameraList(limit, offset int, filter *entities.Filter) ([
 		camera := entities.Camera{}
 
 		err = rows.Scan(
-			&camera.ID, &camera.Comment, &camera.StreamURL, &camera.IP, &camera.Port, &camera.IsEnabled, &camera.CreatedAt, &camera.UpdatedAt,
+			&camera.ID, &camera.Comment, &camera.StreamURL, &camera.IP, &camera.Port, &camera.FPS, &camera.IsEnabled, &camera.CreatedAt, &camera.UpdatedAt,
 		)
 		if err != nil {
 			log.Printf("Error scan camera: %v", err)
@@ -130,26 +134,26 @@ func (d *CameraDAO) GetCount(filter *entities.Filter) (int, error) {
 	return count, err
 }
 
-func (d *CameraDAO) UpdateCamera(camera *entities.Camera) error {
+func (d *CameraDAO) UpdateCamera(id int, camera *entities.CameraUpdate) error {
+	// Merge partial updates in PostgreSQL so concurrent edits preserve omitted fields.
 	query := fmt.Sprintf(`
 	UPDATE
 		%s
 	SET
-		comment = $2,
-		stream_url = $3,
-		ip = $4,
-		http_port = $5,
-		is_enabled = $6,
+		comment = COALESCE($2, comment),
+		stream_url = COALESCE($3, stream_url),
+		ip = COALESCE($4, ip),
+		http_port = COALESCE($5, http_port),
+		is_enabled = COALESCE($6, is_enabled),
+		fps = COALESCE($7, fps),
 		updated_at = NOW()
 	WHERE
 		id = $1
-    RETURNING id
+	RETURNING id
 	`, d.tableName)
 
-	var id int
 	err := d.db.QueryRow(query,
-		camera.ID,
-		camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled,
+		id, camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled, camera.FPS,
 	).Scan(&id)
 	if err != nil {
 		log.Printf("Error update camera: %v", err)

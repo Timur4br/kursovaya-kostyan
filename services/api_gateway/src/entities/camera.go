@@ -8,7 +8,7 @@ type Camera struct {
 	IP        string    `json:"ip"`
 	Port      int       `json:"port"`
 	StreamURL string    `json:"stream_url"`
-	FPS       int       `json:"fps"`
+	FPS       *int      `json:"fps,omitempty" binding:"omitempty,gte=1,lte=32767"`
 	IsEnabled bool      `json:"is_enabled"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -20,5 +20,6 @@ type CameraUpdate struct {
 	IP        *string `json:"ip" binding:"omitempty,min=1"`
 	Port      *int    `json:"port" binding:"omitempty,gte=1,lte=65535"`
 	StreamURL *string `json:"stream_url"`
+	FPS       *int    `json:"fps" binding:"omitempty,gte=1,lte=32767"`
 	IsEnabled *bool   `json:"is_enabled"`
 }

@@ -71,6 +71,12 @@ func (s *EventService) UpdateEvent(uuid string, event *entities.Event) error {
 	existingEvent.Confidence = event.Confidence
 	existingEvent.Embedding = event.Embedding
 	existingEvent.PhotoUUID = event.PhotoUUID
+	if event.TrackID != nil {
+		existingEvent.TrackID = event.TrackID
+	}
+	if event.BBox != nil {
+		existingEvent.BBox = event.BBox
+	}
 
 	err = s.dao.UpdateEvent(existingEvent)
 	if err != nil {

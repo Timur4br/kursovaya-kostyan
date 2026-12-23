@@ -4,7 +4,6 @@ import (
 	"log"
 
 	pgDAO "api_gateway/daos/postgres"
-
 	"api_gateway/entities"
 )
 
@@ -25,7 +24,7 @@ func (s *CameraService) CreateCamera(camera *entities.Camera) (int, error) {
 		return 0, err
 	}
 
-	return id, err
+	return id, nil
 }
 
 func (s *CameraService) GetCameraByID(id int) (*entities.Camera, error) {
@@ -59,35 +58,13 @@ func (s *CameraService) GetCameraCount(filter *entities.Filter) (int, error) {
 }
 
 func (s *CameraService) UpdateCamera(id int, camera *entities.CameraUpdate) error {
-	existingCamera, err := s.GetCameraByID(id)
-	if err != nil {
-		log.Printf("Error get camera for update: %v", err)
-		return err
-	}
-
-	if camera.Comment != nil {
-		existingCamera.Comment = *camera.Comment
-	}
-	if camera.IP != nil {
-		existingCamera.IP = *camera.IP
-	}
-	if camera.Port != nil {
-		existingCamera.Port = *camera.Port
-	}
-	if camera.StreamURL != nil {
-		existingCamera.StreamURL = *camera.StreamURL
-	}
-	if camera.IsEnabled != nil {
-		existingCamera.IsEnabled = *camera.IsEnabled
-	}
-
-	err = s.dao.UpdateCamera(existingCamera)
+	err := s.dao.UpdateCamera(id, camera)
 	if err != nil {
 		log.Printf("Error update camera: %v", err)
 		return err
 	}
 
-	return err
+	return nil
 }
 
 func (s *CameraService) DeleteCamera(id int) error {
@@ -97,5 +74,5 @@ func (s *CameraService) DeleteCamera(id int) error {
 		return err
 	}
 
-	return err
+	return nil
 }

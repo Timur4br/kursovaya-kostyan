@@ -41,6 +41,10 @@ func (c *EventController) CreateEvent(ctx *gin.Context) {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}
+	if !event.ValidBBox() {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
 
 	uuid, err := c.eventService.CreateEvent(event)
 	if err != nil {
@@ -188,6 +192,10 @@ func (c *EventController) UpdateEvent(ctx *gin.Context) {
 	err = ctx.ShouldBindJSON(&event)
 	if err != nil {
 		log.Printf("Error shouldBindJSON: %v", err)
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if !event.ValidBBox() {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}

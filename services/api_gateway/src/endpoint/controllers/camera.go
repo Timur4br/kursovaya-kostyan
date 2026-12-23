@@ -181,7 +181,7 @@ func (c *CameraController) UpdateCamera(ctx *gin.Context) {
 
 	camera := &entities.CameraUpdate{}
 	err = ctx.ShouldBindJSON(camera)
-	if err != nil || (camera.Comment == nil && camera.IP == nil && camera.Port == nil && camera.StreamURL == nil && camera.IsEnabled == nil) ||
+	if err != nil || (*camera == entities.CameraUpdate{}) ||
 		(camera.IP != nil && strings.TrimSpace(*camera.IP) == "") {
 		log.Printf("Error shouldBindJSON: %v", err)
 		ctx.Status(http.StatusBadRequest)

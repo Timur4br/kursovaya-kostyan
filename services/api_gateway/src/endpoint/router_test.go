@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,16 @@ func TestEntityInvalidRequests(t *testing.T) {
 	expectStatus(t, request(t, router, http.MethodPost, "/api/object", map[string]any{}), http.StatusBadRequest)
 	expectStatus(t, request(t, router, http.MethodPost, "/api/event", event), http.StatusBadRequest)
 	event.Embedding = make([]float32, 512)
+	for _, bbox := range [][]float64{{0, 0, 1}, {-1, 0, 1, 1}, {0, 0, 1, 2}, {0.5, 0, 0.4, 1}, {0, 0.1, 1, 0.1}} {
+		event.BBox = bbox
+		expectStatus(t, request(t, router, http.MethodPost, "/api/event", event), http.StatusBadRequest)
+		expectStatus(t, request(t, router, http.MethodPut, "/api/event/"+event.PhotoUUID, event), http.StatusBadRequest)
+	}
+	event.BBox = nil
+	invalidID := "invalid"
+	event.TrackID = &invalidID
+	expectStatus(t, request(t, router, http.MethodPost, "/api/event", event), http.StatusBadRequest)
+	event.TrackID = nil
 	event.PhotoUUID = "invalid"
 	expectStatus(t, request(t, router, http.MethodPost, "/api/event", event), http.StatusBadRequest)
 	expectStatus(t, request(t, router, http.MethodPut, "/api/event/bbf2ad34-030d-48c9-835c-c106bb6b516b", event), http.StatusBadRequest)
@@ -75,7 +86,8 @@ func TestEntityInvalidRequests(t *testing.T) {
 
 // TEST_DATABASE_URL must point to PostgreSQL with the vector extension installed.
 // The schema comes from init-db.sql; tables are temporary and disappear on close.
-func TestEntityPostgresCRUD(t *testing.T) {
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_URL to run PostgreSQL/pgvector integration tests")
@@ -84,7 +96,7 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.Ping(); err != nil {
@@ -101,6 +113,46 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	}
 
 	gin.SetMode(gin.TestMode)
+	return db
+}
+
+func TestCameraFPS(t *testing.T) {
+	db := openTestDB(t)
+	router := NewRouter(db).Router
+	const path = "/api/camera"
+	if _, err := db.Exec("ALTER TABLE camera ALTER COLUMN fps SET DEFAULT 2"); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, request(t, router, http.MethodPost, path, map[string]any{"ip": "camera1", "port": 80}), http.StatusCreated)
+	expectStatus(t, request(t, router, http.MethodPost, path, map[string]any{"ip": "camera2", "port": 80, "fps": 11}), http.StatusCreated)
+	list := decode[[]entities.Camera](t, request(t, router, http.MethodGet, path+"/list", nil))
+	if len(list) != 2 || list[0].FPS == nil || *list[0].FPS != 2 || list[1].FPS == nil || *list[1].FPS != 11 {
+		t.Fatal("expected the database default and the explicitly assigned FPS")
+	}
+	expectStatus(t, request(t, router, http.MethodPut, path+"/2", map[string]any{"fps": 3}), http.StatusOK)
+	expectStatus(t, request(t, router, http.MethodPut, path+"/2", map[string]any{"is_enabled": true, "comment": "edited"}), http.StatusOK)
+	// A new gateway instance must read the persisted FPS after unrelated edits.
+	camera := decode[entities.Camera](t, request(t, NewRouter(db).Router, http.MethodGet, path+"/2", nil))
+	if camera.FPS == nil || *camera.FPS != 3 || !camera.IsEnabled || camera.IP != "camera2" {
+		t.Fatal("camera update lost a persisted setting")
+	}
+	if _, err := db.Exec("UPDATE camera SET fps = 0"); err == nil {
+		t.Fatal("database accepted zero FPS")
+	}
+}
+
+func TestCameraInvalidFPS(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := NewRouter(nil).Router
+	for _, invalid := range []any{0, -1, 32768, 0.5, "invalid"} {
+		body := map[string]any{"ip": "camera", "port": 80, "fps": invalid}
+		expectStatus(t, request(t, router, http.MethodPost, "/api/camera", body), http.StatusBadRequest)
+		expectStatus(t, request(t, router, http.MethodPut, "/api/camera/1", body), http.StatusBadRequest)
+	}
+}
+
+func TestEntityPostgresCRUD(t *testing.T) {
+	db := openTestDB(t)
 	router := NewRouter(db).Router
 	cameraResponse := request(t, router, http.MethodPost, "/api/camera", entities.Camera{IP: "127.0.0.1", Port: 80, IsEnabled: true})
 	expectStatus(t, cameraResponse, http.StatusCreated)
@@ -177,6 +229,9 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	}
 	event.Embedding[0] = 0.125
 	event.Embedding[511] = -0.25
+	trackID := "3d149b1e-da69-41d5-a41e-7f182aa5a9c5"
+	event.TrackID = &trackID
+	event.BBox = []float64{0.1, 0.2, 0.5, 1}
 	response = request(t, router, http.MethodPost, "/api/event", event)
 	expectStatus(t, response, http.StatusCreated)
 	uuid := decode[string](t, response)
@@ -184,6 +239,7 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	expectStatus(t, response, http.StatusOK)
 	storedEvent := decode[entities.Event](t, response)
 	if storedEvent.UUID != uuid || storedEvent.Confidence != event.Confidence || storedEvent.CreatedAt.IsZero() ||
+		storedEvent.TrackID == nil || *storedEvent.TrackID != trackID || !slices.Equal(storedEvent.BBox, event.BBox) ||
 		len(storedEvent.Embedding) != 512 || storedEvent.Embedding[0] != 0.125 || storedEvent.Embedding[511] != -0.25 {
 		t.Fatalf("event did not round trip: %+v", storedEvent)
 	}
@@ -191,12 +247,15 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	event.Type = "updated"
 	event.Confidence = 0
 	event.Embedding[0] = 0
+	event.TrackID = nil
+	event.BBox = []float64{0, 0.1, 0.4, 0.9}
 	response = request(t, router, http.MethodPut, "/api/event/"+uuid, event)
 	expectStatus(t, response, http.StatusOK)
 	response = request(t, router, http.MethodGet, "/api/event/"+uuid, nil)
 	expectStatus(t, response, http.StatusOK)
 	updatedEvent := decode[entities.Event](t, response)
 	if updatedEvent.UUID != uuid || updatedEvent.Type != "updated" || updatedEvent.Confidence != 0 ||
+		updatedEvent.TrackID == nil || *updatedEvent.TrackID != trackID || !slices.Equal(updatedEvent.BBox, event.BBox) ||
 		updatedEvent.Embedding[0] != 0 || !updatedEvent.CreatedAt.Equal(storedEvent.CreatedAt) {
 		t.Fatalf("updated event = %+v", updatedEvent)
 	}
@@ -224,6 +283,7 @@ func TestEntityPostgresCRUD(t *testing.T) {
 	response = request(t, router, http.MethodPost, "/api/object", entities.Object{Type: "keys"})
 	expectStatus(t, response, http.StatusCreated)
 	event.CameraID, event.ObjectID, event.Type, event.Confidence = 2, 2, "other", 0.9
+	event.BBox = nil
 	response = request(t, router, http.MethodPost, "/api/event", event)
 	expectStatus(t, response, http.StatusCreated)
 	otherUUID := decode[string](t, response)

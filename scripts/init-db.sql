@@ -9,6 +9,7 @@ CREATE TABLE camera (
     stream_url VARCHAR,
     ip VARCHAR NOT NULL,
     http_port INTEGER NOT NULL DEFAULT 80,
+    fps SMALLINT NOT NULL DEFAULT 5 CHECK (fps > 0),
     is_enabled BOOLEAN DEFAULT TRUE NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL
@@ -84,8 +85,15 @@ CREATE TABLE events (
     confidence FLOAT NOT NULL,
     embedding vector(512) NOT NULL,
     photo_uuid UUID NOT NULL,
+    track_id UUID,
+    -- Normalized [left, top, right, bottom] on the full frame.
+    bbox DOUBLE PRECISION[] CHECK (
+        cardinality(bbox) = 4 AND array_lower(bbox, 1) = 1 AND array_position(bbox, NULL) IS NULL
+        AND 0 <= bbox[1] AND bbox[1] < bbox[3] AND bbox[3] <= 1
+        AND 0 <= bbox[2] AND bbox[2] < bbox[4] AND bbox[4] <= 1
+    ),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL,
     FOREIGN KEY (camera_id) REFERENCES camera(id),
     FOREIGN KEY (object_id) REFERENCES objects(id)
-)
+);
