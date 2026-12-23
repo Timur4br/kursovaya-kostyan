@@ -23,3 +23,13 @@ type CameraUpdate struct {
 	FPS       *int    `json:"fps" binding:"omitempty,gte=1,lte=32767"`
 	IsEnabled *bool   `json:"is_enabled"`
 }
+
+// CameraStream is the subset of a saved camera needed by reader_rtsp.
+type CameraStream struct {
+	ID        int  `json:"id"`
+	IsEnabled bool `json:"-"`
+	Config    struct {
+		RTSPURL string `json:"rtsp_url"`
+		FPS     int    `json:"fps"`
+	} `json:"config"`
+}

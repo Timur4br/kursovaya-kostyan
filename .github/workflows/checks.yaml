@@ -77,7 +77,7 @@ jobs:
       - name: Configure temporary CI environment
         shell: bash
         run: |
-          mkdir -p .local/ci/postgres .local/ci/logs
+          mkdir -p .local/ci/postgres .local/ci/logs .local/ci/minio
           db_password=$(openssl rand -hex 24)
           echo "::add-mask::$db_password"
           {
@@ -87,7 +87,17 @@ jobs:
             echo 'POSTGRES_PORT=5432'
             echo 'POSTGRES_DATA_FOLDER=./.local/ci/postgres'
             echo "HOST_LOGS_PATH=$PWD/.local/ci/logs"
-            grep -E '^(LOGS_FILE_PATH_|DRAGONFLY_|REDIS_COMMANDER_|MAXMEMORY|READER_RTSP_|RTSP_FPS=)' .env.sample
+            echo "MINIO_DATA_FOLDER=$PWD/.local/ci/minio"
+            echo 'LOGS_FILE_PATH_API_GATEWAY=/api_gateway/logs/api.log'
+            echo 'LOGS_FILE_PATH_READER_RTSP=/reader_rtsp/logs/reader.log'
+            echo 'DRAGONFLY_INTERNAL_PORT=6379'
+            echo 'DRAGONFLY_EXTERNAL_PORT=16379'
+            echo 'REDIS_COMMANDER_INTERNAL_PORT=8081'
+            echo 'REDIS_COMMANDER_EXTERNAL_PORT=18081'
+            echo 'READER_RTSP_INTERNAL_PORT=8082'
+            echo 'READER_RTSP_EXTERNAL_PORT=18082'
+            echo 'MAXMEMORY=512mb'
+            echo 'MAXMEMORY_POLICY=allkeys-lru'
             echo 'API_PORT=18080'
             echo 'WEB_PORT=18088'
           } > .env

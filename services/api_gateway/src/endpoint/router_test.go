@@ -88,6 +88,7 @@ func TestEntityInvalidRequests(t *testing.T) {
 // The schema comes from init-db.sql; tables are temporary and disappear on close.
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
+	t.Setenv("READER_RTSP_URL", "")
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_URL to run PostgreSQL/pgvector integration tests")

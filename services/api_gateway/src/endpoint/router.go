@@ -62,6 +62,7 @@ func NewRouter(db *sql.DB) Router {
 	apiGroup := router.Group("/api")
 
 	// Camera Routes
+	router.GET("/internal/camera/streams", cameraController.GetEnabledStreams)
 	cameraGroup := apiGroup.Group("/camera")
 	{
 		cameraGroup.POST("", cameraController.CreateCamera)

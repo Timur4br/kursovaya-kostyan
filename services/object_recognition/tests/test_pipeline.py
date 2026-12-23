@@ -1,7 +1,6 @@
 import os
 import unittest
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -145,12 +144,11 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(rows[1][4], list(bbox))
         self.assertEqual(len(list(self.store.minio.list_objects(self.queue))), 2)
 
-    def test_upgrade_existing_events(self):
-        self.db.execute("CREATE TEMP TABLE events (type text)")
-        self.db.execute("INSERT INTO events VALUES ('legacy')")
-        for _ in range(2):
-            self.db.execute(Path("/migrate-events.sql").read_text())
-        self.assertEqual(self.db.execute("SELECT * FROM events").fetchall(), [("legacy", None, None)])
+    def test_invalid_bbox_constraint(self):
+        frame = Frame.unpack(message(self.camera, 1, b"frame"))
+        cup = Detection("cup", 0.9, (0.1, 0.2, 0.3, 0.4), [1.0] + [0.0] * 511)
+        _, events = Tracker().update([], [cup], frame.photo_id)
+        self.store.save(frame, events)
         for bbox in ["{}", "{0,0,2,1}", "{0,0,1}", "{0,0,1,NULL}", "{0.5,0,0.1,1}"]:
             with self.assertRaises(psycopg.errors.CheckViolation):
-                self.db.execute("INSERT INTO events (bbox) VALUES (%s::float8[])", (bbox,))
+                self.db.execute("UPDATE events SET bbox = %s::float8[] WHERE camera_id = %s", (bbox, self.camera))

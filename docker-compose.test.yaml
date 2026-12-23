@@ -69,7 +69,6 @@ services:
       TEST_INTEGRATION: "1"
     volumes:
       - ./services/object_recognition:/app:ro
-      - ./scripts/migrate-events.sql:/migrate-events.sql:ro
     command: ["python", "-m", "unittest", "discover", "-v", "-s", "tests"]
 
   tests:

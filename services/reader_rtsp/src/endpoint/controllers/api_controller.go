@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -15,9 +16,9 @@ type APIController struct {
 	manager *manager.Manager
 }
 
-func NewAPIController() *APIController {
+func NewAPIController(m *manager.Manager) *APIController {
 	return &APIController{
-		manager: manager.NewManager(),
+		manager: m,
 	}
 }
 
@@ -33,7 +34,7 @@ func (c *APIController) AddCamera(ctx *gin.Context) {
 
 	err = c.manager.AddCamera(&camera)
 	if err != nil {
-		log.Printf("[%d] reader add camera error=%v", camera.ID, err)
+		log.Printf("[%d] reader could not add camera", camera.ID)
 		ctx.Status(http.StatusInternalServerError)
 		return
 	}
@@ -51,8 +52,11 @@ func (c *APIController) DeleteCamera(ctx *gin.Context) {
 	log.Printf("[%d] reader delete camera", cameraID)
 
 	err = c.manager.DeleteCamera(cameraID)
+	if errors.Is(err, manager.ErrCameraNotFound) {
+		ctx.Status(http.StatusNotFound)
+		return
+	}
 	if err != nil {
-		// TODO: handle custom error type for camera not found
 		log.Printf("[%d] reader delete camera error=%v", cameraID, err)
 		ctx.Status(http.StatusInternalServerError)
 		return

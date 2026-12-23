@@ -24,7 +24,33 @@ func NewCameraDAO(db *sql.DB) *CameraDAO {
 	}
 }
 
-func (d *CameraDAO) CreateCamera(camera *entities.Camera) (int, error) {
+const streamColumns = "id, COALESCE(stream_url, ''), fps, is_enabled"
+
+func scanStream(row interface{ Scan(...any) error }) (entities.CameraStream, error) {
+	var stream entities.CameraStream
+	err := row.Scan(&stream.ID, &stream.Config.RTSPURL, &stream.Config.FPS, &stream.IsEnabled)
+	return stream, err
+}
+
+func (d *CameraDAO) GetEnabledStreams() ([]entities.CameraStream, error) {
+	rows, err := d.db.Query("SELECT " + streamColumns + " FROM camera WHERE is_enabled ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	streams := make([]entities.CameraStream, 0)
+	for rows.Next() {
+		stream, err := scanStream(rows)
+		if err != nil {
+			return nil, err
+		}
+		streams = append(streams, stream)
+	}
+	return streams, rows.Err()
+}
+
+func (d *CameraDAO) CreateCamera(camera *entities.Camera) (entities.CameraStream, error) {
 	args := []any{camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled}
 	fps := "DEFAULT"
 	if camera.FPS != nil {
@@ -37,17 +63,10 @@ func (d *CameraDAO) CreateCamera(camera *entities.Camera) (int, error) {
 		(comment, stream_url, ip, http_port, is_enabled, fps)
 	VALUES
 		($1, $2, $3, $4, $5, %s)
-	RETURNING id
-	`, d.tableName, fps)
+	RETURNING %s
+	`, d.tableName, fps, streamColumns)
 
-	var id int
-	err := d.db.QueryRow(query, args...).Scan(&id)
-	if err != nil {
-		log.Printf("Error create camera query: %v", err)
-		return 0, err
-	}
-
-	return id, err
+	return scanStream(d.db.QueryRow(query, args...))
 }
 
 func (d *CameraDAO) GetCameraByID(id int) (*entities.Camera, error) {
@@ -134,7 +153,7 @@ func (d *CameraDAO) GetCount(filter *entities.Filter) (int, error) {
 	return count, err
 }
 
-func (d *CameraDAO) UpdateCamera(id int, camera *entities.CameraUpdate) error {
+func (d *CameraDAO) UpdateCamera(id int, camera *entities.CameraUpdate) (entities.CameraStream, error) {
 	// Merge partial updates in PostgreSQL so concurrent edits preserve omitted fields.
 	query := fmt.Sprintf(`
 	UPDATE
@@ -149,18 +168,12 @@ func (d *CameraDAO) UpdateCamera(id int, camera *entities.CameraUpdate) error {
 		updated_at = NOW()
 	WHERE
 		id = $1
-	RETURNING id
-	`, d.tableName)
+	RETURNING %s
+	`, d.tableName, streamColumns)
 
-	err := d.db.QueryRow(query,
+	return scanStream(d.db.QueryRow(query,
 		id, camera.Comment, camera.StreamURL, camera.IP, camera.Port, camera.IsEnabled, camera.FPS,
-	).Scan(&id)
-	if err != nil {
-		log.Printf("Error update camera: %v", err)
-		return err
-	}
-
-	return err
+	))
 }
 
 func (d *CameraDAO) DeleteCamera(id int) error {

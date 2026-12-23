@@ -26,6 +26,16 @@ func NewCameraController(service *services.CameraService) *CameraController {
 	}
 }
 
+func (c *CameraController) GetEnabledStreams(ctx *gin.Context) {
+	streams, err := c.cameraService.GetEnabledStreams()
+	if err != nil {
+		log.Printf("Error listing enabled streams: %v", err)
+		ctx.Status(http.StatusInternalServerError)
+		return
+	}
+	ctx.JSON(http.StatusOK, streams)
+}
+
 // CreateCamera godoc
 // @Summary Create camera with passed properties.
 // @Description Creates a new camera in the system

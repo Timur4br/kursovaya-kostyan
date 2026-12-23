@@ -33,11 +33,10 @@ docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml up -d --build o
 
 ## Подключение H.264-камеры
 
-Сначала сохраните камеру в веб-панели или через API. Затем отдельно
-зарегистрируйте RTSP- или RTSPS-поток H.264 в
-[`reader_rtsp`](../reader_rtsp/README.md) с тем же ID камеры.
-В примере для PowerShell используются порты из `.env.sample`. Подставьте
-адрес потока, доступный из контейнера `reader_rtsp`.
+Сохраните включённую камеру с RTSP- или RTSPS-потоком H.264 в веб-панели
+или через API. Шлюз сам передаст адрес, ID и FPS в
+[`reader_rtsp`](../reader_rtsp/README.md). В примере для PowerShell
+подставьте свои порты и адрес потока, доступный из контейнера ридера.
 
 ```powershell
 $api = 'http://localhost:8080/api'
@@ -47,24 +46,19 @@ $camera = @{ ip = '192.0.2.10'; port = 80; stream_url = $rtsp; fps = 2; is_enabl
 $id = Invoke-RestMethod -Method Post -Uri "$api/camera" -ContentType 'application/json' -Body ($camera | ConvertTo-Json)
 ```
 
-Для существующей камеры пропустите создание записи и задайте `$id` из
-панели или `GET /api/camera/list`. После каждого запуска ридера выполните
-регистрацию потока. Параметр `config.fps` ридера задаётся независимо
-от сохранённого в PostgreSQL значения `camera.fps`.
+Для существующей камеры задайте `$id` из панели или `GET /api/camera/list`.
+После перезапуска ридер сам загрузит включённые камеры через шлюз.
 
 ```powershell
-$source = @{ id = $id; config = @{ rtsp_url = $rtsp; fps = 2 } }
-Invoke-RestMethod -Method Post -Uri "$reader/camera" -ContentType 'application/json' -Body ($source | ConvertTo-Json -Depth 3)
 Invoke-RestMethod -Uri "$reader/camera/$id" | Select-Object id, status
 Invoke-RestMethod -Uri "$api/event/list?camera_id=$id&limit=20&offset=0" |
     ForEach-Object { $_ } | Select-Object created_at, type, object_id, track_id, bbox, photo_uuid
 ```
 
-Чтобы остановить чтение и сохранить историю, удалите поток из ридера.
-Отключение камеры в панели не останавливает чтение.
+Чтобы остановить чтение и сохранить историю, отключите камеру в панели или через API.
 
 ```powershell
-Invoke-RestMethod -Method Delete -Uri "$reader/camera/$id"
+Invoke-RestMethod -Method Put -Uri "$api/camera/$id" -ContentType 'application/json' -Body '{"is_enabled":false}'
 ```
 
 Если переданный ID отсутствует в PostgreSQL, сервис пишет предупреждение
@@ -100,8 +94,7 @@ Invoke-RestMethod -Method Delete -Uri "$reader/camera/$id"
 `bbox` содержит `[x1, y1, x2, y2]` в долях ширины и высоты, от левого
 верхнего угла кадра. Для рамки `[0.1, 0.2, 0.5, 0.8]` на снимке 1000×500
 левый верхний угол равен (100, 100), правый нижний — (500, 400).
-Старые события могут не иметь `bbox` и `track_id`. Compose автоматически
-выполняет [миграцию](../../scripts/migrate-events.sql) для уже созданной БД.
+Старые события могут не иметь `bbox` и `track_id`.
 
 В [консоли MinIO](http://127.0.0.1:9001) откройте бакет `frames` и файл
 `<photo_uuid>.jpg`. Пользователь и пароль берутся из `MINIO_ROOT_USER`
@@ -130,14 +123,13 @@ Dragonfly подтверждает кадр и обновляет `images:tracks
 забирать часть кадров себе.
 
 Проверяйте длину очереди командой `docker compose exec dragonfly redis-cli LLEN images`.
-Если очередь растёт, удалите поток из ридера и зарегистрируйте его повторно
-с меньшим `config.fps`. Без этого поля ридер берёт лимит из `RTSP_FPS`.
+Если очередь растёт, уменьшите `fps` через `PUT /api/camera/:id`.
 
 ## Тесты
 
 Тестовый профиль использует отдельные контейнеры без публикации портов.
 Проверяются реальные модели на JPEG из Ultralytics, разделение камер,
-смена и перемещение объектов, сбои записи, повтор обработки и миграция.
+смена и перемещение объектов, сбои записи, повтор обработки и ограничения `bbox`.
 
 ```sh
 docker compose -f docker-compose.test.yaml --profile recognition run --rm --build recognition_tests
