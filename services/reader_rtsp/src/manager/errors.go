@@ -1,6 +1,5 @@
 package manager
 
-type CameraNotFoundError struct {
-	ErrorMessage string
-	HTTPStatus   int
-}
+import "errors"
+
+var ErrCameraNotFound = errors.New("camera not found")

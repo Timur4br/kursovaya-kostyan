@@ -1,17 +1,27 @@
-import { cameraAddress, buildCameraPayload, editableSource, savedDevice, rememberDevice, parseNetworkURL } from './camera-source.mjs';
-import { renderLivePreview, populateWebcams } from './camera-video.js';
+import { cameraAddress, buildCameraPayload, editableSource, networkAddress, parseNetworkURL } from './camera-source.mjs';
+import { renderLivePreview } from './camera-video.js';
+import { createFramePreviews, setupFrameDialog } from './event-frame.mjs';
+import { journalView, loadJournal, nextSort } from './event-list.mjs';
+import { setupObjectFilter } from './object-filter.mjs';
 const $ = (id) => document.getElementById(id);
 const CAMERA_PAGE_SIZE = 8;
-const EVENT_PAGE_SIZE = 15;
 const state = {
   cameraPage: 0, cameraCount: 0, cameras: [], selected: null,
-  eventPage: 0, eventCount: 0, filters: {}, cameraRequest: null,
+  cameraRequest: null, switching: new Set(),
+  events: null, visibleEvents: [], eventPage: 0, previews: null,
+  filters: { excluded: new Set() }, sort: { field: 'timestamp', direction: 'desc' },
   eventRequest: null, cameraBusy: false, eventBusy: false, saving: false, editingID: null, deletingID: null, deleting: false,
   objectNames: new Map(),
 };
+const renderObjectFilter = setupObjectFilter(state.filters.excluded, state.objectNames, applyJournalView);
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', year: 'numeric' });
 const timeFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const percentFormat = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
+const eventLabels = new Map([
+  ['appeared', 'Появление'],
+  ['moved', 'Перемещение'],
+  ['disappeared', 'Исчезновение'],
+]);
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -63,12 +73,71 @@ function updateCameraPager() {
   $('camera-page').textContent = state.cameraCount ? `${state.cameraPage + 1} / ${pages}` : 'Нет камер';
 }
 function updateEventPager() {
-  $('event-prev').disabled = state.eventBusy || !state.selected || state.eventPage === 0;
-  $('event-next').disabled = state.eventBusy || !state.selected || (state.eventPage + 1) * EVENT_PAGE_SIZE >= state.eventCount;
-  if (state.selected && !state.eventBusy) {
-    const start = state.eventCount ? state.eventPage * EVENT_PAGE_SIZE + 1 : 0;
-    const end = Math.min((state.eventPage + 1) * EVENT_PAGE_SIZE, state.eventCount);
-    $('event-page').textContent = `${start}–${end} из ${state.eventCount} · Местное время`;
+  const size = Number($('event-page-size').value);
+  const count = state.visibleEvents.length;
+  const start = state.eventPage * size;
+  $('refresh-events').disabled = state.eventBusy || !state.selected;
+  $('apply-filter').disabled = !state.events;
+  $('reset-filter').disabled = !state.events;
+  $('exclude-button').disabled = !state.events?.length;
+  $('event-count').textContent = !state.events ? '' :
+    count === state.events.length ? String(count) : `${count} из ${state.events.length}`;
+  $('event-prev').disabled = !state.events || state.eventPage === 0;
+  $('event-next').disabled = !state.events || start + size >= count;
+  $('event-page').textContent = count
+    ? `${start + 1}–${Math.min(start + size, count)} из ${count} · Местное время`
+    : 'Местное время';
+}
+function updateCameraActions() {
+  const busy = !state.selected || state.switching.has(state.selected.id);
+  $('edit-camera').disabled = busy;
+  $('delete-camera').disabled = busy;
+}
+function updateCameraStatus(card, camera) {
+  const status = card.querySelector('.camera-state');
+  status.classList.toggle('enabled', camera.is_enabled);
+  status.textContent = camera.is_enabled ? 'Включена' : 'Отключена';
+  const toggle = card.querySelector('.camera-toggle');
+  toggle.setAttribute('aria-checked', String(camera.is_enabled));
+  toggle.title = camera.is_enabled ? 'Отключить камеру' : 'Включить камеру';
+  toggle.disabled = state.switching.has(camera.id);
+}
+async function toggleCamera(camera, button) {
+  const id = camera.id;
+  if (state.switching.has(id)) return;
+  const enabled = !camera.is_enabled;
+  const hadFocus = document.activeElement === button;
+  state.switching.add(id);
+  button.disabled = true;
+  updateCameraActions();
+  notice('camera-error');
+  try {
+    await api(`/api/camera/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_enabled: enabled }),
+    });
+    const listed = state.cameras.find((item) => item.id === id);
+    if (listed) listed.is_enabled = enabled;
+    if (state.selected?.id === id) {
+      state.selected.is_enabled = enabled;
+      renderLivePreview(state.selected);
+    }
+    toast(enabled ? 'Камера включена' : 'Камера отключена');
+    // The row may no longer fit the selected status or the current page.
+    if ($('camera-status').value || state.cameraBusy) await loadCameras();
+  } catch (error) {
+    notice('camera-error', error.message);
+  } finally {
+    state.switching.delete(id);
+    updateCameraActions();
+    const card = $('camera-list').querySelector(`[data-camera-id="${id}"]`);
+    const current = state.cameras.find((item) => item.id === id);
+    if (card && current) {
+      updateCameraStatus(card, current);
+      if (hadFocus && document.activeElement === document.body) {
+        card.querySelector('.camera-toggle').focus({ preventScroll: true });
+      }
+    }
   }
 }
 function renderCameras() {
@@ -80,37 +149,39 @@ function renderCameras() {
   }
   for (const camera of state.cameras) {
     const selected = state.selected?.id === camera.id;
-    const card = node('button', `camera-card${selected ? ' selected' : ''}`);
-    card.type = 'button';
-    card.setAttribute('aria-pressed', String(selected));
-    const info = node('span', 'camera-info');
+    const card = node('div', `camera-card${selected ? ' selected' : ''}`);
+    card.dataset.cameraId = camera.id;
+    const info = node('button', 'camera-info');
+    info.type = 'button';
+    info.setAttribute('aria-pressed', String(selected));
     info.append(node('span', 'camera-name', cameraName(camera)),
       node('span', 'camera-address', cameraAddress(camera)),
-      node('span', `camera-state${camera.is_enabled ? ' enabled' : ''}`, camera.is_enabled ? 'Включена' : 'Отключена'));
-    card.append(info);
-    card.addEventListener('click', () => selectCamera(camera));
+      node('span', 'camera-state'));
+    info.addEventListener('click', () => selectCamera(camera));
+    const toggle = node('button', 'camera-toggle');
+    toggle.type = 'button';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-label', cameraName(camera));
+    toggle.addEventListener('click', () => toggleCamera(camera, toggle));
+    card.append(info, toggle);
+    updateCameraStatus(card, camera);
     list.append(card);
   }
 }
 function selectCamera(camera) {
   state.selected = camera || null;
   renderLivePreview(state.selected);
-  state.eventPage = 0;
   renderCameras();
-  $('edit-camera').disabled = !camera;
-  $('delete-camera').disabled = !camera;
-  $('apply-filter').disabled = !camera;
-  $('reset-filter').disabled = !camera;
+  updateCameraActions();
   if (!camera) {
     state.eventRequest?.abort();
     state.eventBusy = false;
-    state.eventCount = 0;
+    clearJournal();
     $('events-content').setAttribute('aria-busy', 'false');
     $('events-heading').textContent = 'События';
     $('selected-camera-detail').textContent = 'Выберите камеру';
-    $('event-page').textContent = 'Местное время';
     notice('event-error');
-    empty($('events-content'), 'Выберите камеру', 'Здесь будут её события.');
+    empty($('journal-message'), 'Выберите камеру', 'Здесь будут её события.');
     updateEventPager();
     return;
   }
@@ -173,45 +244,67 @@ async function loadObjectNames(events, signal) {
     if (result.status === 'fulfilled') state.objectNames.set(ids[index], result.value.type);
   });
 }
-function renderEvents(events) {
-  const container = $('events-content');
+function clearJournal() {
+  state.previews?.abort();
+  state.events = null;
+  state.visibleEvents = [];
+  state.eventPage = 0;
+  $('event-table').hidden = true;
+  $('event-rows').replaceChildren();
+  renderObjectFilter([]);
+  $('excluded-tags').hidden = true;
+}
+function applyJournalView() {
+  if (!state.events) return;
+  state.visibleEvents = journalView(state.events, state.filters, state.sort);
+  showEventPage(0);
+}
+function showEventPage(page) {
+  state.eventPage = page;
+  state.previews?.abort();
+  updateEventPager();
+  const size = Number($('event-page-size').value);
+  const events = state.visibleEvents.slice(page * size, (page + 1) * size);
+  const message = $('journal-message');
+  const body = $('event-rows');
+  body.replaceChildren();
+  $('event-table').hidden = !events.length;
   if (!events.length) {
-    empty(container, 'Событий пока нет', Object.keys(state.filters).length ? 'За этот период ничего нет.' : '');
+    if (state.events.length) empty(message, 'Нет подходящих событий', 'Измените период или список исключений.');
+    else empty(message, 'Событий пока нет');
     return;
   }
-  const scroll = node('div', 'table-scroll');
-  const table = node('table');
-  const caption = node('caption', 'sr-only', `События: ${cameraName(state.selected)}`);
-  const head = node('thead');
-  const heading = node('tr');
-  ['Когда произошло', 'Событие', 'Объект', 'Уверенность'].forEach((label) => {
-    const cell = node('th', '', label);
-    cell.scope = 'col';
-    heading.append(cell);
-  });
-  head.append(heading);
-  const body = node('tbody');
+  message.replaceChildren();
+  state.previews = new AbortController();
+  const preview = createFramePreviews(state.previews.signal);
+  const camera = cameraName(state.selected);
   for (const event of events) {
     const row = node('tr');
-    const dateCell = node('td');
-    const date = new Date(event.created_at);
-    if (Number.isNaN(date.getTime())) dateCell.textContent = 'Дата не указана';
+    const dateCell = node('td', 'event-when');
+    const date = new Date(event.timestamp);
+    let timestamp = 'Дата не указана';
+    if (Number.isNaN(date.getTime())) dateCell.textContent = timestamp;
     else {
       const time = node('time', 'event-time', timeFormat.format(date));
       time.dateTime = date.toISOString();
-      time.title = date.toLocaleString('ru-RU');
+      timestamp = date.toLocaleString('ru-RU');
+      time.title = timestamp;
       dateCell.append(time, node('span', 'event-date', dateFormat.format(date)));
     }
-    const type = node('td');
-    type.append(node('span', 'event-type', event.type));
-    const object = node('td', 'object-name', state.objectNames.get(event.object_id) || `Объект № ${event.object_id}`);
-    const confidence = node('td', 'confidence', Number.isFinite(event.confidence) ? percentFormat.format(event.confidence) : '—');
-    row.append(dateCell, type, object, confidence);
+    const label = eventLabels.get(event.type) ?? event.type;
+    const name = state.objectNames.get(event.object_id) || `Объект № ${event.object_id}`;
+    const score = Number.isFinite(event.confidence) ? percentFormat.format(event.confidence) : '—';
+    const frame = node('td', 'event-image');
+    frame.append(preview(event, `${name} · ${label}`, `${camera} · ${timestamp} · Уверенность ${score}`));
+    const type = node('td', 'event-kind');
+    const badge = node('span', 'event-type', label);
+    badge.dataset.kind = event.type;
+    type.append(badge);
+    const confidence = node('td', 'confidence', score);
+    confidence.setAttribute('aria-label', `Уверенность ${score}`);
+    row.append(frame, node('td', 'object-name', name), type, dateCell, confidence);
     body.append(row);
   }
-  table.append(caption, head, body);
-  scroll.append(table);
-  container.replaceChildren(scroll);
 }
 async function loadEvents() {
   if (!state.selected) return;
@@ -219,32 +312,25 @@ async function loadEvents() {
   const controller = new AbortController();
   state.eventRequest = controller;
   state.eventBusy = true;
+  clearJournal();
   notice('event-error');
   $('events-content').setAttribute('aria-busy', 'true');
-  $('events-content').replaceChildren(node('p', 'loading', 'Загрузка…'));
+  const loading = node('p', 'loading', 'Загрузка событий…');
+  $('journal-message').replaceChildren(loading);
   updateEventPager();
   try {
-    const filters = { ...state.filters, camera_id: state.selected.id };
-    const options = { signal: controller.signal };
-    const [count, events] = await Promise.all([
-      api(endpoint('event', 'count', filters), options),
-      api(endpoint('event', 'list', { ...filters, limit: EVENT_PAGE_SIZE, offset: state.eventPage * EVENT_PAGE_SIZE }), options),
-    ]);
-    if (controller.signal.aborted) return;
-    const lastPage = Math.max(0, Math.ceil(count / EVENT_PAGE_SIZE) - 1);
-    if (state.eventPage > lastPage) {
-      state.eventPage = lastPage;
-      return loadEvents();
-    }
+    const events = await loadJournal(state.selected.id, api, controller.signal, (count) => {
+      loading.textContent = `Загружено событий — ${count}…`;
+    });
     await loadObjectNames(events, controller.signal);
     if (controller.signal.aborted) return;
-    state.eventCount = count;
-    renderEvents(events);
+    state.events = events;
+    renderObjectFilter(events);
+    applyJournalView();
   } catch (error) {
     if (controller.signal.aborted) return;
-    state.eventCount = 0;
     notice('event-error', error.message);
-    empty($('events-content'), 'Не удалось загрузить события', 'Попробуйте ещё раз.');
+    empty($('journal-message'), 'Не удалось загрузить события', 'Попробуйте ещё раз.');
   } finally {
     if (state.eventRequest === controller) {
       state.eventBusy = false;
@@ -254,11 +340,33 @@ async function loadEvents() {
   }
 }
 $('refresh').addEventListener('click', () => loadCameras({ refreshEvents: true }));
+$('refresh-events').addEventListener('click', loadEvents);
 $('camera-status').addEventListener('change', () => { state.cameraPage = 0; loadCameras(); });
 $('camera-prev').addEventListener('click', () => { if (state.cameraPage > 0) { state.cameraPage--; loadCameras(); } });
 $('camera-next').addEventListener('click', () => { state.cameraPage++; loadCameras(); });
-$('event-prev').addEventListener('click', () => { if (state.eventPage > 0) { state.eventPage--; loadEvents(); } });
-$('event-next').addEventListener('click', () => { state.eventPage++; loadEvents(); });
+function changeEventPage(delta) {
+  showEventPage(state.eventPage + delta);
+  $('event-table').scrollIntoView({ block: 'start' });
+}
+$('event-prev').addEventListener('click', () => changeEventPage(-1));
+$('event-next').addEventListener('click', () => changeEventPage(1));
+$('event-page-size').addEventListener('change', () => {
+  if (state.events) showEventPage(0);
+});
+const sortButtons = document.querySelectorAll('.sort-button');
+for (const button of sortButtons) {
+  button.addEventListener('click', () => {
+    state.sort = nextSort(state.sort, button.dataset.sort);
+    for (const control of sortButtons) {
+      const active = control.dataset.sort === state.sort.field;
+      const ascending = state.sort.direction === 'asc';
+      if (active) control.parentElement.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+      else control.parentElement.removeAttribute('aria-sort');
+      control.querySelector('span').textContent = !active ? '↕' : ascending ? '↑' : '↓';
+    }
+    applyJournalView();
+  });
+}
 $('event-filter').addEventListener('submit', (event) => {
   event.preventDefault();
   const from = $('created-from').value;
@@ -267,17 +375,19 @@ $('event-filter').addEventListener('submit', (event) => {
     notice('event-error', 'Начало периода должно быть раньше его окончания.');
     return;
   }
-  state.filters = {};
-  if (from) state.filters.created_from = new Date(from).toISOString();
-  if (to) state.filters.created_to = new Date(to).toISOString();
-  state.eventPage = 0;
-  loadEvents();
+  notice('event-error');
+  state.filters.from = from ? Date.parse(from) : null;
+  // The date picker has minute precision. Include the whole final minute.
+  state.filters.to = to ? Date.parse(to) + 60_000 : null;
+  applyJournalView();
 });
 $('reset-filter').addEventListener('click', () => {
   $('event-filter').reset();
-  state.filters = {};
-  state.eventPage = 0;
-  loadEvents();
+  notice('event-error');
+  state.filters.from = state.filters.to = null;
+  state.filters.excluded.clear();
+  renderObjectFilter(state.events);
+  applyJournalView();
 });
 function toast(message) {
   $('toast').textContent = message;
@@ -290,50 +400,41 @@ function openCameraDialog(camera = null) {
   renderLivePreview(state.selected);
   const form = $('camera-form');
   form.reset();
+  form.querySelector('.camera-details').open = false;
   state.editingID = camera?.id ?? null;
-  const source = editableSource(camera);
-  $('source-kind').value = camera ? source.kind : 'webcam';
-  const devices = $('webcam-device');
-  devices.replaceChildren(new Option('Камера по умолчанию', ''));
+  const fields = form.elements;
+  for (const name of ['ip', 'port']) delete fields.namedItem(name).dataset.derived;
+  fields.namedItem('fps').placeholder = camera?.fps ?? 'По умолчанию';
   if (camera) {
-    for (const name of ['comment', 'ip', 'port']) form.elements.namedItem(name).value = camera[name] ?? '';
-    form.elements.namedItem('stream_url').value = source.kind === 'network' ? source.url : '';
-    form.elements.namedItem('camera_login').value = source.login;
-    form.elements.namedItem('camera_password').value = source.password;
-    form.elements.namedItem('is_enabled').checked = camera.is_enabled;
-    const device = savedDevice(camera.id);
-    if (device) { devices.add(new Option('Сохранённая веб-камера', device)); devices.value = device; }
+    const source = editableSource(camera);
+    for (const name of ['comment', 'fps']) fields.namedItem(name).value = camera[name] ?? '';
+    fields.namedItem('stream_url').value = source.url;
+    fields.namedItem('camera_login').value = source.login;
+    fields.namedItem('camera_password').value = source.password;
+    fields.namedItem('is_enabled').checked = camera.is_enabled;
+    if (source.url) {
+      updateCameraAddress();
+      fields.namedItem('ip').value = camera.ip;
+      fields.namedItem('port').value = camera.port;
+    }
   }
-  updateSourceKind();
   $('dialog-title').textContent = camera ? 'Изменить камеру' : 'Добавить камеру';
   $('save-camera').textContent = camera ? 'Сохранить' : 'Добавить камеру';
   notice('form-error');
   $('camera-dialog').showModal();
 }
-function updateSourceKind() {
-  const webcam = $('source-kind').value === 'webcam';
-  $('webcam-fields').hidden = !webcam;
-  $('network-fields').hidden = webcam;
-  for (const input of $('network-fields').querySelectorAll('input')) input.disabled = webcam;
-  $('webcam-device').disabled = !webcam;
-  notice('form-error');
+function updateCameraAddress() {
+  const fields = $('camera-form').elements;
+  let address;
+  try { address = networkAddress(parseNetworkURL(fields.namedItem('stream_url').value)); }
+  catch { return; } // Show address errors on submit.
+  for (const [name, value] of Object.entries(address)) {
+    const field = fields.namedItem(name);
+    if (!field.value || field.value === field.dataset.derived) field.value = value;
+    field.dataset.derived = value;
+  }
 }
-$('source-kind').addEventListener('change', updateSourceKind);
-$('find-webcams').addEventListener('click', async () => {
-  $('find-webcams').disabled = true;
-  $('find-webcams').textContent = 'Ищем камеры…';
-  notice('form-error');
-  try { await populateWebcams($('webcam-device')); }
-  catch (error) { notice('form-error', error.message); }
-  finally { $('find-webcams').disabled = false; $('find-webcams').textContent = 'Обновить список'; }
-});
-$('camera-form').elements.namedItem('stream_url').addEventListener('change', (event) => {
-  try {
-    const source = parseNetworkURL(event.target.value);
-    $('camera-form').elements.namedItem('ip').value = source.hostname;
-    $('camera-form').elements.namedItem('port').value = ['http:', 'https:'].includes(source.protocol) ? (source.port || (source.protocol === 'https:' ? 443 : 80)) : 80;
-  } catch { /* Show the full address error when the form is submitted. */ }
-});
+$('camera-form').elements.namedItem('stream_url').addEventListener('change', updateCameraAddress);
 $('camera-dialog').addEventListener('cancel', (event) => { if (state.saving) event.preventDefault(); });
 $('open-camera-dialog').addEventListener('click', () => openCameraDialog());
 $('edit-camera').addEventListener('click', () => { if (state.selected) openCameraDialog(state.selected); });
@@ -342,14 +443,9 @@ $('camera-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (state.saving) return;
   const form = $('camera-form');
-  const data = new FormData(form);
-  const kind = data.get('source_kind');
-  const device = data.get('device_id') || '';
   let camera;
   try {
-    camera = buildCameraPayload({kind, comment: data.get('comment') || '', enabled: data.has('is_enabled'),
-      url: data.get('stream_url') || '', ip: data.get('ip') || '', port: data.get('port') || '',
-      login: data.get('camera_login') || '', password: data.get('camera_password') || ''});
+    camera = buildCameraPayload(Object.fromEntries(new FormData(form)));
   } catch (error) { notice('form-error', error.message); return; }
   const editingID = state.editingID;
   state.saving = true;
@@ -362,7 +458,6 @@ $('camera-form').addEventListener('submit', async (event) => {
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(camera),
     });
     const id = editingID ?? result;
-    rememberDevice(id, kind === 'webcam' ? device : '');
     $('camera-dialog').close();
     form.reset();
     toast(editingID === null ? 'Камера добавлена' : 'Изменения сохранены');
@@ -403,7 +498,6 @@ $('delete-form').addEventListener('submit', async (event) => {
   notice('delete-error');
   try {
     await api(`/api/camera/${id}`, { method: 'DELETE' });
-    rememberDevice(id, '');
     $('delete-dialog').close();
     if (state.selected?.id === id) selectCamera(null);
     toast('Камера удалена');
@@ -416,4 +510,5 @@ $('delete-form').addEventListener('submit', async (event) => {
     $('confirm-delete').textContent = 'Удалить камеру';
   }
 });
+setupFrameDialog();
 loadCameras();

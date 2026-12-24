@@ -1,10 +1,12 @@
 package controllers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -38,6 +40,10 @@ func (c *EventController) CreateEvent(ctx *gin.Context) {
 	err := ctx.ShouldBindJSON(&event)
 	if err != nil {
 		log.Printf("Error shouldBindJSON: %v", err)
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if !event.ValidBBox() {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}
@@ -83,6 +89,47 @@ func (c *EventController) GetEventByUUID(ctx *gin.Context) {
 	}
 
 	ctx.JSON(http.StatusOK, event)
+}
+
+// GetFrame godoc
+// @Summary Get the original JPEG frame for an event.
+// @Produce image/jpeg
+// @Param uuid path string true "Event UUID"
+// @Success 200 {file} binary
+// @Failure 400 "Invalid event UUID"
+// @Failure 404 "Event or frame not found"
+// @Failure 500 "Database error"
+// @Failure 503 "Frame storage unavailable"
+// @Failure 504 "Frame request timed out"
+// @Router /api/event/{uuid}/frame [get]
+// @Security BearerAuth
+// @Tags Event
+func (c *EventController) GetFrame(ctx *gin.Context) {
+	uuid, err := extractEventUUID(ctx)
+	if err != nil {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(ctx.Request.Context(), 12*time.Second)
+	defer cancel()
+	frame, size, err := c.eventService.GetFrame(reqCtx, uuid)
+	if err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows), errors.Is(err, services.ErrFrameNotFound):
+			ctx.Status(http.StatusNotFound)
+		case errors.Is(err, services.ErrFrameUnavailable):
+			ctx.Status(http.StatusServiceUnavailable)
+		case errors.Is(err, context.DeadlineExceeded):
+			ctx.Status(http.StatusGatewayTimeout)
+		default:
+			ctx.Status(http.StatusInternalServerError)
+		}
+		return
+	}
+	defer frame.Close()
+	ctx.Header("Cache-Control", "private, no-store")
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.DataFromReader(http.StatusOK, size, "image/jpeg", frame, nil)
 }
 
 // GetEventList godoc
@@ -188,6 +235,10 @@ func (c *EventController) UpdateEvent(ctx *gin.Context) {
 	err = ctx.ShouldBindJSON(&event)
 	if err != nil {
 		log.Printf("Error shouldBindJSON: %v", err)
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if !event.ValidBBox() {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}

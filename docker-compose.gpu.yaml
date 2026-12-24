@@ -1,0 +1,12 @@
+services:
+  object_recognition:
+    build:
+      args:
+        TORCH_VARIANT: cu126
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

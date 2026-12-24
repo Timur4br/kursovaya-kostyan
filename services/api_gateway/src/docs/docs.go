@@ -666,6 +666,54 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/event/{uuid}/frame": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "Event"
+                ],
+                "summary": "Get the original JPEG frame for an event.",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Event UUID",
+                        "name": "uuid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid event UUID"
+                    },
+                    "404": {
+                        "description": "Event or frame not found"
+                    },
+                    "500": {
+                        "description": "Database error"
+                    },
+                    "503": {
+                        "description": "Frame storage unavailable"
+                    },
+                    "504": {
+                        "description": "Frame request timed out"
+                    }
+                }
+            }
+        },
         "/api/object": {
             "post": {
                 "security": [
@@ -978,7 +1026,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "fps": {
-                    "type": "integer"
+                    "type": "integer",
+                    "maximum": 32767,
+                    "minimum": 1
                 },
                 "id": {
                     "type": "integer"
@@ -1005,6 +1055,11 @@ const docTemplate = `{
             "properties": {
                 "comment": {
                     "type": "string"
+                },
+                "fps": {
+                    "type": "integer",
+                    "maximum": 32767,
+                    "minimum": 1
                 },
                 "ip": {
                     "type": "string",
@@ -1033,6 +1088,13 @@ const docTemplate = `{
                 "type"
             ],
             "properties": {
+                "bbox": {
+                    "description": "Normalized [left, top, right, bottom] coordinates in the full frame.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
                 "camera_id": {
                     "type": "integer"
                 },
@@ -1052,6 +1114,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "photo_uuid": {
+                    "type": "string"
+                },
+                "track_id": {
                     "type": "string"
                 },
                 "type": {

@@ -9,14 +9,15 @@ import (
 	ginprometheus "github.com/zsais/go-gin-prometheus"
 
 	"reader_rtsp/endpoint/controllers"
+	"reader_rtsp/manager"
 )
 
 type Router struct {
 	Router *gin.Engine
 }
 
-func NewRouter() Router {
-	apiController := controllers.NewAPIController()
+func NewRouter(m *manager.Manager) Router {
+	apiController := controllers.NewAPIController(m)
 
 	gin.DefaultWriter = log.Writer()
 
@@ -33,7 +34,7 @@ func NewRouter() Router {
 		cameraGroup.GET("/:id", apiController.GetCamera)
 		cameraGroup.GET("/:id/fps", apiController.GetReaderFPS)
 		cameraGroup.GET("/list", apiController.GetCameraList)
-		cameraGroup.DELETE(":id", apiController.DeleteCamera)
+		cameraGroup.DELETE("/:id", apiController.DeleteCamera)
 
 		cameraGroup.PUT("/:id/mask", apiController.UpdateMask)
 		cameraGroup.DELETE("/:id/mask", apiController.ClearMask)

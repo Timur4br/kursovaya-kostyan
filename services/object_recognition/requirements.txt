@@ -1,0 +1,7 @@
+minio==7.2.18
+msgpack==1.1.2
+numpy==2.2.6
+psycopg[binary]==3.2.13
+redis==6.4.0
+scipy==1.16.3
+ultralytics-opencv-headless==8.4.251

@@ -1,117 +1,105 @@
-import { cameraSourceKind, savedDevice } from './camera-source.mjs';
-const $ = (id) => document.getElementById(id);
-let selected = null;
-let stream = null;
-let generation = 0;
-let imageTimer = null;
+import { jpegFrames } from './mjpeg.mjs';
 
-function mediaError(error) {
-  if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return 'Нет доступа к веб-камере. Разрешите его в настройках браузера.';
-  if (error.name === 'NotFoundError') return 'Веб-камера не найдена. Подключите её к компьютеру.';
-  if (error.name === 'NotReadableError') return 'Камера занята другой программой или недоступна.';
-  if (error.name === 'OverconstrainedError') return 'Выбранная веб-камера недоступна. Выберите другую в настройках камеры.';
-  return 'Не удалось включить камеру. Попробуйте ещё раз.';
+const $ = (id) => document.getElementById(id);
+const canvas = $('network-video');
+const context = canvas.getContext('2d', { alpha: false });
+const errors = {
+  400: 'Проверьте адрес потока в настройках камеры.',
+  404: 'Камера не найдена. Обновите список камер.',
+  409: 'Камера отключена. Обновите список камер.',
+  429: 'Уже открыто четыре потока. Остановите один из них и повторите попытку.',
+  503: 'На сервере недоступен FFmpeg.',
+  504: 'Камера не передала первый кадр вовремя.',
+};
+let selected = null;
+let active = null;
+let timer;
+
+function canPlay() {
+  return selected?.is_enabled && /^(rtsps?|https?):\/\//i.test(selected.stream_url);
 }
-function cameraAccessSupported() {
-  return window.isSecureContext && navigator.mediaDevices?.getUserMedia;
+function display(state, title, detail) {
+  const transferFocus = document.activeElement === (active ? $('start-live') : $('stop-live'));
+  $('live-panel').dataset.state = state;
+  $('live-placeholder').hidden = state === 'playing';
+  $('live-placeholder').textContent = title;
+  canvas.hidden = state !== 'playing';
+  $('live-status').textContent = detail;
+  $('start-live').hidden = !!active;
+  $('start-live').disabled = !!active || !canPlay();
+  $('start-live').textContent = state === 'failed' ? 'Повторить' : 'Смотреть';
+  $('stop-live').hidden = !active;
+  $('stop-live').disabled = !active;
+  $('stop-live').textContent = state === 'connecting' ? 'Отменить' : 'Остановить';
+  if (transferFocus) $(active ? 'stop-live' : 'start-live').focus({ preventScroll: true });
 }
-function message(text) { $('live-status').textContent = text; }
-function canPlay() { return selected?.is_enabled && Boolean(selected.stream_url); }
+function releaseStream() {
+  clearTimeout(timer);
+  active?.abort();
+  active = null;
+  canvas.width = canvas.height = 0;
+}
 export function stopLivePreview() {
-  generation++;
-  clearTimeout(imageTimer);
-  imageTimer = null;
-  stream?.getTracks().forEach((track) => track.stop());
-  stream = null;
-  const video = $('local-video');
-  video.pause(); video.srcObject = null; video.hidden = true;
-  const image = $('network-video');
-  image.onload = null; image.onerror = null; image.removeAttribute('src'); image.hidden = true;
-  $('live-placeholder').hidden = false;
-  $('start-live').disabled = !canPlay();
-  $('stop-live').disabled = true;
+  if (!active) return;
+  releaseStream();
+  display('idle', 'Просмотр остановлен', 'Нажмите «Смотреть», чтобы открыть поток снова.');
 }
 export function renderLivePreview(camera) {
-  stopLivePreview();
-  selected = camera || null;
+  releaseStream();
+  selected = camera;
   $('live-panel').hidden = !camera;
-  $('start-live').disabled = !canPlay();
   if (!camera) return;
-  if (!camera.is_enabled) message('Камера отключена. Включите её в настройках.');
-  else if (cameraSourceKind(camera) === 'webcam') message('Камера этого компьютера. Видео не отправляется на сервер.');
-  else if (!camera.stream_url) message('Добавьте адрес видеопотока в настройках камеры.');
-  else message('Просмотр по запросу. Без звука и записи.');
+  if (!camera.is_enabled) display('idle', 'Камера отключена', 'Включите её в списке камер.');
+  else if (!canPlay()) display('idle', 'Нет потока', 'Укажите сетевой адрес потока в настройках камеры.');
+  else display('idle', 'Нажмите «Смотреть»', 'Просмотр по запросу. Без звука и записи.');
 }
 async function startLivePreview() {
-  if (!canPlay()) return;
-  stopLivePreview();
-  const current = generation;
-  const camera = selected;
-  $('start-live').disabled = true;
-  $('stop-live').disabled = false;
-  message('Подключаем камеру…');
-  if (cameraSourceKind(camera) === 'webcam') {
-    if (!cameraAccessSupported()) {
-      stopLivePreview();
-      message('Для веб-камеры откройте панель на localhost или через HTTPS в Chrome или Edge.');
+  if (active || !canPlay()) return;
+  active = new AbortController();
+  const { signal } = active;
+  let playing = false;
+
+  function fail(detail) {
+    if (signal.aborted) return;
+    releaseStream();
+    display('failed', playing ? 'Связь с камерой потеряна' : 'Не удалось открыть поток', detail);
+  }
+  display('connecting', 'Подключаемся к камере…', 'Ожидаем первый кадр.');
+  timer = setTimeout(() => fail(errors[504]), 18000);
+  try {
+    const response = await fetch(`/live/${selected.id}`, { signal, cache: 'no-store' });
+    if (!response.ok) {
+      fail(errors[response.status] || 'Проверьте доступность камеры, адрес и данные для входа.');
       return;
     }
-    try {
-      const deviceId = savedDevice(camera.id);
-      const media = await navigator.mediaDevices.getUserMedia({ video: deviceId ? { deviceId: { exact: deviceId } } : true, audio: false });
-      if (current !== generation) { media.getTracks().forEach((track) => track.stop()); return; }
-      stream = media;
-      const video = $('local-video');
-      video.srcObject = media; video.hidden = false;
-      $('live-placeholder').hidden = true;
-      await video.play();
-      if (current !== generation) return;
-      message('Веб-камера включена. Без звука и записи.');
-      for (const track of media.getVideoTracks()) track.addEventListener('ended', () => {
-        if (stream === media) { stopLivePreview(); message('Веб-камера отключилась.'); }
-      }, { once: true });
-    } catch (error) {
-      if (current !== generation) return;
-      stopLivePreview(); message(mediaError(error));
+    for await (const jpeg of jpegFrames(response.body)) {
+      if (signal.aborted) return;
+      const frame = await createImageBitmap(jpeg);
+      try {
+        if (signal.aborted) return;
+        if (canvas.width !== frame.width || canvas.height !== frame.height) {
+          canvas.width = frame.width;
+          canvas.height = frame.height;
+        }
+        context.drawImage(frame, 0, 0);
+      } finally {
+        frame.close();
+      }
+      if (!playing) {
+        playing = true;
+        display('playing', '', `Видео ${canvas.width} × ${canvas.height} · Без звука и записи.`);
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => fail('Камера перестала передавать кадры.'), 15000);
     }
-    return;
+    fail('Передача видео завершилась. Подключитесь снова.');
+  } catch {
+    fail('Проверьте соединение и повторите попытку.');
   }
-  const image = $('network-video');
-  image.onload = () => {
-    if (current !== generation) return;
-    clearTimeout(imageTimer);
-    image.hidden = false;
-    $('live-placeholder').hidden = true;
-    message('Поток подключён. Без звука и записи.');
-  };
-  image.onerror = () => {
-    if (current !== generation) return;
-    stopLivePreview();
-    message('Не удалось открыть поток. Проверьте адрес, логин и доступность камеры.');
-  };
-  imageTimer = setTimeout(() => {
-    if (current !== generation || image.naturalWidth) return;
-    stopLivePreview(); message('Камера не ответила. Проверьте адрес и подключение.');
-  }, 18000);
-  image.src = `/live/${camera.id}?session=${Date.now()}`;
-}
-export async function populateWebcams(select) {
-  if (!cameraAccessSupported()) throw new Error('Веб-камера доступна на localhost или HTTPS в Chrome или Edge.');
-  let media;
-  try { media = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
-  catch (error) { throw new Error(mediaError(error)); }
-  try {
-    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput');
-    if (!devices.length) throw new Error('Веб-камеры не найдены.');
-    const previous = select.value;
-    select.replaceChildren(new Option('Камера по умолчанию', ''));
-    devices.forEach((device, index) => select.add(new Option(device.label || `Веб-камера ${index + 1}`, device.deviceId)));
-    if (devices.some((device) => device.deviceId === previous)) select.value = previous;
-  } finally { media.getTracks().forEach((track) => track.stop()); }
 }
 $('start-live').addEventListener('click', startLivePreview);
-$('stop-live').addEventListener('click', () => { stopLivePreview(); message('Просмотр остановлен.'); });
+$('stop-live').addEventListener('click', stopLivePreview);
 window.addEventListener('pagehide', stopLivePreview);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { stopLivePreview(); if (selected) message('Просмотр остановлен.'); }
+  if (document.hidden) stopLivePreview();
 });

@@ -26,11 +26,10 @@ type Manager struct {
 
 	defaultFPS int
 
-	wg *sync.WaitGroup
 	mu sync.RWMutex
 }
 
-func NewManager() *Manager {
+func NewManager() (*Manager, error) {
 	manager := &Manager{
 		mappingIDToInfo:   make(map[int]*entities.Camera),
 		mappingIDToReader: make(map[int]*readers.RTSPReader),
@@ -45,11 +44,10 @@ func NewManager() *Manager {
 		manager.defaultFPS = fps
 	}
 
-	wg := &sync.WaitGroup{}
-	manager.wg = wg
-	manager.wg.Add(1)
-
-	return manager
+	if err := manager.init(); err != nil {
+		return nil, fmt.Errorf("load enabled cameras: %w", err)
+	}
+	return manager, nil
 }
 
 func (m *Manager) AddCamera(camera *entities.Camera) error {
@@ -62,6 +60,7 @@ func (m *Manager) AddCamera(camera *entities.Camera) error {
 	if camera.Config.RTSPURL == "" {
 		return fmt.Errorf("empty rtsp url")
 	}
+	camera.Config.RTSPURL = cameraURL(camera.Config.RTSPURL, os.Getenv("CAMERA_LOCAL_HOST"))
 	if camera.Config.FPS == nil {
 		camera.Config.FPS = &m.defaultFPS
 	}
@@ -76,7 +75,6 @@ func (m *Manager) AddCamera(camera *entities.Camera) error {
 	m.mappingIDToReader[camera.ID] = cameraReader
 	m.mappingIDToSender[camera.ID] = imageSender
 	atomic.AddInt32(&m.mapLength, 1)
-	m.wg.Add(1)
 
 	go cameraReader.StartWithReconnect(0, 5*time.Second)
 
@@ -122,31 +120,20 @@ func (m *Manager) GetCameraList() []entities.Camera {
 }
 
 func (m *Manager) DeleteCamera(cameraID int) error {
-	cameraExists := false
-
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.mappingIDToReader[cameraID] != nil {
-		cameraExists = true
-		m.mappingIDToReader[cameraID].StopProcess()
-		delete(m.mappingIDToReader, cameraID)
-	} else {
-		// TODO: replace with custom error type
-		return fmt.Errorf("camera with id %d doesn't exists", cameraID)
+	reader, exists := m.mappingIDToReader[cameraID]
+	if !exists {
+		m.mu.Unlock()
+		return ErrCameraNotFound
 	}
-	if m.mappingIDToSender[cameraID] != nil {
-		delete(m.mappingIDToSender, cameraID)
-	}
-	if m.mappingIDToInfo[cameraID] != nil {
-		delete(m.mappingIDToInfo, cameraID)
-	}
+	delete(m.mappingIDToReader, cameraID)
+	delete(m.mappingIDToSender, cameraID)
+	delete(m.mappingIDToInfo, cameraID)
+	atomic.AddInt32(&m.mapLength, -1)
+	m.mu.Unlock()
 
-	if cameraExists {
-		atomic.AddInt32(&m.mapLength, -1)
-		return nil
-	} else {
-		return fmt.Errorf("camera with id %d doesn't exists", cameraID)
-	}
+	reader.StopProcess()
+	return nil
 }
 
 func (m *Manager) UpdateMask(cameraID int, regions []entities.Mask) {

@@ -62,6 +62,7 @@ func NewRouter(db *sql.DB) Router {
 	apiGroup := router.Group("/api")
 
 	// Camera Routes
+	router.GET("/internal/camera/streams", cameraController.GetEnabledStreams)
 	cameraGroup := apiGroup.Group("/camera")
 	{
 		cameraGroup.POST("", cameraController.CreateCamera)
@@ -88,6 +89,7 @@ func NewRouter(db *sql.DB) Router {
 	{
 		eventGroup.POST("", eventController.CreateEvent)
 		eventGroup.GET("/:uuid", eventController.GetEventByUUID)
+		eventGroup.GET("/:uuid/frame", eventController.GetFrame)
 		eventGroup.GET("/count", eventController.GetEventCount)
 		eventGroup.GET("/list", eventController.GetEventList)
 		eventGroup.PUT("/:uuid", eventController.UpdateEvent)

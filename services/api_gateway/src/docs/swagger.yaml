@@ -6,6 +6,8 @@ definitions:
       created_at:
         type: string
       fps:
+        maximum: 32767
+        minimum: 1
         type: integer
       id:
         type: integer
@@ -24,6 +26,10 @@ definitions:
     properties:
       comment:
         type: string
+      fps:
+        maximum: 32767
+        minimum: 1
+        type: integer
       ip:
         minLength: 1
         type: string
@@ -38,6 +44,12 @@ definitions:
     type: object
   entities.Event:
     properties:
+      bbox:
+        description: Normalized [left, top, right, bottom] coordinates in the full
+          frame.
+        items:
+          type: number
+        type: array
       camera_id:
         type: integer
       confidence:
@@ -51,6 +63,8 @@ definitions:
       object_id:
         type: integer
       photo_uuid:
+        type: string
+      track_id:
         type: string
       type:
         type: string
@@ -388,6 +402,36 @@ paths:
       security:
       - BearerAuth: []
       summary: Update event by UUID.
+      tags:
+      - Event
+  /api/event/{uuid}/frame:
+    get:
+      parameters:
+      - description: Event UUID
+        in: path
+        name: uuid
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Invalid event UUID
+        "404":
+          description: Event or frame not found
+        "500":
+          description: Database error
+        "503":
+          description: Frame storage unavailable
+        "504":
+          description: Frame request timed out
+      security:
+      - BearerAuth: []
+      summary: Get the original JPEG frame for an event.
       tags:
       - Event
   /api/event/count:
