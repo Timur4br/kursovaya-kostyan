@@ -14,7 +14,7 @@ type CameraService struct {
 	dao    *pgDAO.CameraDAO
 	reader *readerClient
 
-	// Serialize edits of the same ID through both the SQL write and DELETE/PUT.
+	// Serialize edits of the same ID through both the SQL write and DELETE/POST.
 	edits [64]sync.Mutex
 }
 
