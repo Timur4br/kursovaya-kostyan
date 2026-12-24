@@ -58,9 +58,9 @@ func newHandler(gatewayURL string) (http.Handler, error) {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Permissions-Policy", "camera=(self), microphone=()")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=()")
 		mux.ServeHTTP(w, r)
 	}), nil
 }

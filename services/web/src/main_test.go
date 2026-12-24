@@ -23,14 +23,18 @@ func TestProxyForwardsGatewayRequests(t *testing.T) {
 				t.Error("incorrect create request")
 			}
 			var camera struct {
+				Comment   string
 				IP        string
 				Port      int
+				StreamURL string `json:"stream_url"`
+				FPS       int
 				IsEnabled bool `json:"is_enabled"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&camera); err != nil {
 				t.Error(err)
 			}
-			if camera.IP != "192.168.1.10" || camera.Port != 80 || camera.IsEnabled {
+			if camera.Comment != "Entrance" || camera.IP != "192.168.1.10" || camera.Port != 80 ||
+				camera.StreamURL != "rtsp://192.168.1.10:554/live" || camera.FPS != 7 || camera.IsEnabled {
 				t.Error("camera body changed")
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -41,7 +45,7 @@ func TestProxyForwardsGatewayRequests(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Error(err)
 				}
-				if body["comment"] != "Edited" || body["is_enabled"] != false {
+				if body["comment"] != "Edited" || body["is_enabled"] != false || body["fps"] != float64(3) {
 					t.Error("update body changed")
 				}
 			} else if r.Method == http.MethodDelete {
@@ -69,8 +73,8 @@ func TestProxyForwardsGatewayRequests(t *testing.T) {
 		response           string
 	}{
 		{http.MethodGet, "/api/event/list?camera_id=7&offset=15&created_from=2026-11-01T00%3A00%3A00%2B03%3A00", "", http.StatusOK, `[{"camera_id":7,"type":"found"}]`},
-		{http.MethodPost, "/api/camera", `{"ip":"192.168.1.10","port":80,"is_enabled":false}`, http.StatusCreated, "42"},
-		{http.MethodPut, "/api/camera/42", `{"comment":"Edited","is_enabled":false}`, http.StatusOK, ""},
+		{http.MethodPost, "/api/camera", `{"comment":"Entrance","ip":"192.168.1.10","port":80,"stream_url":"rtsp://192.168.1.10:554/live","fps":7,"is_enabled":false}`, http.StatusCreated, "42"},
+		{http.MethodPut, "/api/camera/42", `{"comment":"Edited","is_enabled":false,"fps":3}`, http.StatusOK, ""},
 		{http.MethodDelete, "/api/camera/42", "", http.StatusNoContent, ""},
 		{http.MethodDelete, "/api/camera/43", "", http.StatusConflict, `{"error":"camera_has_events"}`},
 		{http.MethodGet, "/api/object/1", "", http.StatusNotFound, ""},
@@ -92,7 +96,7 @@ func TestWebAssetsAndHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/", "/app.js", "/style.css", "/favicon.svg", "/health"} {
+	for _, path := range []string{"/", "/app.js", "/camera-source.mjs", "/camera-video.js", "/mjpeg.mjs", "/event-frame.mjs", "/event-list.mjs", "/object-filter.mjs", "/style.css", "/favicon.svg", "/health"} {
 		t.Run(path, func(t *testing.T) {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
@@ -101,6 +105,9 @@ func TestWebAssetsAndHealth(t *testing.T) {
 			}
 			if response.Header().Get("Content-Security-Policy") == "" {
 				t.Fatal("missing content policy")
+			}
+			if response.Header().Get("Permissions-Policy") != "camera=(), microphone=()" {
+				t.Fatal("browser camera and microphone access must be disabled")
 			}
 		})
 	}
@@ -117,6 +124,28 @@ func TestWebAssetsAndHealth(t *testing.T) {
 	body, _ := io.ReadAll(response.Result().Body)
 	if !json.Valid(body) {
 		t.Fatal("gateway failure must return JSON")
+	}
+}
+
+func TestFrameUsesGatewayProxy(t *testing.T) {
+	const path = "/api/event/4f860838-8d35-4bee-84af-aa5ce8dafa93/frame"
+	const data = "\xff\xd8\xff\xe0frame\xff\xd9"
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != path {
+			t.Errorf("unexpected gateway request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		io.WriteString(w, data)
+	}))
+	defer gateway.Close()
+	handler, err := newHandler(gateway.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/jpeg" || res.Body.String() != data {
+		t.Fatal("gateway JPEG did not reach the browser intact")
 	}
 }
 

@@ -404,6 +404,36 @@ paths:
       summary: Update event by UUID.
       tags:
       - Event
+  /api/event/{uuid}/frame:
+    get:
+      parameters:
+      - description: Event UUID
+        in: path
+        name: uuid
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Invalid event UUID
+        "404":
+          description: Event or frame not found
+        "500":
+          description: Database error
+        "503":
+          description: Frame storage unavailable
+        "504":
+          description: Frame request timed out
+      security:
+      - BearerAuth: []
+      summary: Get the original JPEG frame for an event.
+      tags:
+      - Event
   /api/event/count:
     get:
       description: Returns the total number of events in the system

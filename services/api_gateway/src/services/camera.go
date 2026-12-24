@@ -88,7 +88,7 @@ func (s *CameraService) UpdateCamera(id int, camera *entities.CameraUpdate) erro
 	}
 
 	if s.reader.remove(id) {
-		s.reader.add(http.MethodPut, stream)
+		s.reader.add(http.MethodPost, stream)
 	}
 	return nil
 }

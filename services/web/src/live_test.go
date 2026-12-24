@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -26,7 +27,7 @@ func TestLiveRejectsUnavailableSources(t *testing.T) {
 		{"gateway error", 500, "", 502},
 		{"bad JSON", 200, "not-json", 502},
 		{"disabled", 200, `{"id":1,"is_enabled":false,"stream_url":"rtsp://camera/live"}`, 409},
-		{"webcam is browser local", 200, `{"id":1,"is_enabled":true,"stream_url":"webcam://local"}`, 400},
+		{"unsupported legacy source", 200, `{"id":1,"is_enabled":true,"stream_url":"webcam://local"}`, 400},
 		{"local file forbidden", 200, `{"id":1,"is_enabled":true,"stream_url":"file:///etc/passwd"}`, 400},
 		{"missing URL", 200, `{"id":1,"is_enabled":true}`, 400},
 	} {
@@ -81,6 +82,27 @@ func TestLiveSourceValidation(t *testing.T) {
 		if _, err := cameraStreamURL(raw); err != nil {
 			t.Errorf("valid source rejected: %v", err)
 		}
+	}
+}
+
+func TestFFmpegInputOptions(t *testing.T) {
+	for _, scheme := range []string{"rtsp", "rtsps", "http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			source := &url.URL{Scheme: scheme, Host: "camera", Path: "/live"}
+			args := ffmpegArguments(source)
+			input := slices.Index(args, "-i")
+			if input < 0 || args[input+1] != source.String() {
+				t.Fatal("camera URL missing")
+			}
+			options := args[:input]
+			rtsp := scheme == "rtsp" || scheme == "rtsps"
+			if slices.Contains(options, "-rw_timeout") == rtsp || slices.Contains(options, "-timeout") != rtsp {
+				t.Fatalf("wrong timeout for %s: %v", scheme, options)
+			}
+			if transport := slices.Index(options, "-rtsp_transport"); rtsp && (transport < 0 || options[transport+1] != "tcp") {
+				t.Fatal("expected RTSP over TCP")
+			}
+		})
 	}
 }
 

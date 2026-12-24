@@ -27,36 +27,90 @@
       <section class="panel events-panel" aria-labelledby="events-heading">
         <div class="panel-heading event-heading"><div><h2 id="events-heading">События</h2><p class="muted" id="selected-camera-detail">Выберите камеру</p></div><div class="camera-actions"><button class="button text-button" id="edit-camera" disabled>Изменить</button><button class="button text-button delete-link" id="delete-camera" disabled>Удалить</button></div></div>
         <section id="live-panel" class="live-panel" aria-label="Видео камеры" hidden>
-          <div class="live-toolbar"><h3>Видео</h3><div><button class="button secondary" id="start-live" type="button">Смотреть</button><button class="button text-button" id="stop-live" type="button" disabled>Остановить</button></div></div>
-          <div class="live-screen"><video id="local-video" muted autoplay playsinline hidden></video><img id="network-video" alt="Видео выбранной камеры" hidden><p id="live-placeholder">Нажмите «Смотреть»</p></div>
+          <div class="live-toolbar">
+            <h3>Видео</h3>
+            <span class="live-badge" aria-hidden="true">В эфире</span>
+            <div>
+              <button class="button primary" id="start-live" type="button" aria-controls="network-video">Смотреть</button>
+              <button class="button secondary" id="stop-live" type="button" aria-controls="network-video" hidden disabled>Остановить</button>
+            </div>
+          </div>
+          <div class="live-screen">
+            <canvas id="network-video" role="img" aria-label="Видео выбранной камеры" hidden></canvas>
+            <p id="live-placeholder">Нажмите «Смотреть»</p>
+          </div>
           <p class="muted" id="live-status" role="status"></p>
         </section>
-        <h3 class="journal-heading">События</h3>
-        <form id="event-filter" class="event-filters"><label>С<input id="created-from" type="datetime-local" name="from"></label><label>По<input id="created-to" type="datetime-local" name="to"></label><button class="button secondary" type="submit" id="apply-filter" disabled>Показать</button><button class="button text-button" type="button" id="reset-filter" disabled>Сбросить</button></form>
+        <div class="journal-toolbar">
+          <h3 class="journal-heading">События <span class="muted" id="event-count"></span></h3>
+          <label class="page-size">На странице
+            <select id="event-page-size">
+              <option>15</option><option>30</option><option>45</option><option>60</option><option>90</option>
+            </select>
+          </label>
+          <button type="button" class="button text-button" id="refresh-events" disabled>Обновить события</button>
+        </div>
+        <form id="event-filter" class="event-filters">
+          <label>С<input id="created-from" type="datetime-local" name="from"></label>
+          <label>По<input id="created-to" type="datetime-local" name="to"></label>
+          <div class="exclusions" id="exclusions">
+            <button type="button" class="button secondary" id="exclude-button" aria-expanded="false" aria-controls="exclude-menu" disabled>Исключить объекты</button>
+            <div class="exclude-menu" id="exclude-menu" hidden>
+              <input type="search" id="object-search" placeholder="Поиск по типу" aria-label="Поиск типа объекта" autocomplete="off">
+              <div id="object-options" role="group" aria-label="Скрыть события с объектами"></div>
+              <p class="muted" id="no-objects" hidden>Ничего не найдено</p>
+            </div>
+          </div>
+          <div class="filter-actions">
+            <button class="button secondary" type="submit" id="apply-filter" disabled>Показать</button>
+            <button class="button text-button" type="button" id="reset-filter" disabled>Сбросить</button>
+          </div>
+        </form>
+        <div class="excluded-tags" id="excluded-tags" hidden></div>
         <div class="notice error" id="event-error" role="alert" hidden></div>
-        <div id="events-content" aria-live="polite" aria-busy="false"><div class="empty-state"><h3>Выберите камеру</h3><p>Здесь будут её события.</p></div></div>
+        <div id="events-content" aria-live="polite" aria-busy="false">
+          <div id="journal-message"><div class="empty-state"><h3>Выберите камеру</h3><p>Здесь будут её события.</p></div></div>
+          <div class="table-scroll" id="event-table" hidden>
+            <table class="events-table" aria-labelledby="events-heading">
+              <thead><tr>
+                <th scope="col">Фрагмент</th><th scope="col">Объект</th><th scope="col">Событие</th>
+                <th scope="col" aria-sort="descending"><button type="button" class="sort-button" data-sort="timestamp">Время <span aria-hidden="true">↓</span></button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="confidence">Уверенность <span aria-hidden="true">↕</span></button></th>
+              </tr></thead>
+              <tbody id="event-rows"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="event-footer"><span class="muted" id="event-page">Местное время</span><div class="pagination"><button class="button quiet" id="event-prev" disabled>Назад</button><button class="button quiet" id="event-next" disabled>Далее</button></div></div>
       </section>
     </div>
   </main>
+  <dialog id="frame-dialog" aria-labelledby="frame-title" aria-describedby="frame-detail">
+    <div class="frame-body">
+      <div class="dialog-heading">
+        <div><h2 id="frame-title"></h2><p id="frame-detail"></p></div>
+        <button type="button" class="icon-button" id="close-frame" aria-label="Закрыть кадр" autofocus>✕</button>
+      </div>
+      <canvas id="frame-canvas" role="img" aria-labelledby="frame-title" aria-describedby="frame-detail frame-note"></canvas>
+      <p id="frame-note" hidden></p>
+    </div>
+  </dialog>
   <dialog id="camera-dialog" aria-labelledby="dialog-title">
     <form id="camera-form">
       <div class="dialog-heading"><div><h2 id="dialog-title">Добавить камеру</h2></div><button type="button" class="icon-button" id="close-dialog" aria-label="Закрыть">✕</button></div>
-      <label>Тип подключения<select name="source_kind" id="source-kind"><option value="webcam">Веб-камера этого компьютера</option><option value="network">Сетевая камера</option></select></label>
       <label>Название<input name="comment" placeholder="Вход в корпус" maxlength="300" autocomplete="off"></label>
-      <div id="webcam-fields">
-        <label>Веб-камера<select name="device_id" id="webcam-device"><option value="">Камера по умолчанию</option></select></label>
-        <button class="button secondary" type="button" id="find-webcams">Найти веб-камеры</button>
-        <p class="muted form-note">Камера компьютера, на котором открыт браузер. Доступ разрешается отдельно.</p>
+      <label>Адрес потока<input name="stream_url" type="text" required placeholder="rtsp://192.168.1.10:554/live" autocomplete="off" spellcheck="false"></label>
+      <div class="form-row">
+        <label>IP-адрес или хост<input name="ip" placeholder="Из адреса потока" autocomplete="off" maxlength="253" spellcheck="false"></label>
+        <label class="port-field">HTTP-порт<input name="port" type="number" min="1" max="65535" step="1" placeholder="80"></label>
       </div>
-      <div id="network-fields" hidden>
-        <label>Адрес потока<input name="stream_url" type="text" placeholder="rtsp://192.168.1.10/stream" autocomplete="off"></label>
-        <details class="camera-details"><summary>Логин и дополнительные настройки</summary>
-          <div class="form-row"><label>Логин<input name="camera_login" autocomplete="off"></label><label>Пароль<input name="camera_password" type="password" autocomplete="off"></label></div>
-          <div class="form-row"><label>IP-адрес или хост<input name="ip" placeholder="Из адреса потока" autocomplete="off" maxlength="253"></label><label class="port-field">HTTP-порт<input name="port" type="number" min="1" max="65535" placeholder="80"></label></div>
-        </details>
+      <div class="form-row camera-options">
+        <label>Лимит кадров (FPS)<input name="fps" type="number" min="1" max="32767" step="1" placeholder="По умолчанию"></label>
+        <label class="checkbox-label"><input name="is_enabled" type="checkbox" checked><span>Камера включена</span></label>
       </div>
-      <label class="checkbox-label"><input name="is_enabled" type="checkbox" checked><span>Камера включена</span></label>
+      <details class="camera-details"><summary>Логин и пароль камеры</summary>
+        <div class="form-row"><label>Логин<input name="camera_login" autocomplete="off"></label><label>Пароль<input name="camera_password" type="password" autocomplete="off"></label></div>
+      </details>
       <div class="notice error" id="form-error" role="alert" hidden></div>
       <div class="dialog-actions"><button type="button" class="button secondary" id="cancel-dialog">Отмена</button><button type="submit" class="button primary" id="save-camera">Добавить камеру</button></div>
     </form>

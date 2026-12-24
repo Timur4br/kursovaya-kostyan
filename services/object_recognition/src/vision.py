@@ -32,7 +32,7 @@ class Detector:
         if device == "auto":
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
         if image_size <= 0 or not 0 < confidence <= 1:
-            raise ValueError("Invalid YOLO_IMGSZ or YOLO_CONFIDENCE")
+            raise ValueError("Invalid YOLO_IMGSZ or YOLO_TRACK_CONFIDENCE")
         self.device = torch.device(device)
         self.image_size = image_size
         self.confidence = confidence

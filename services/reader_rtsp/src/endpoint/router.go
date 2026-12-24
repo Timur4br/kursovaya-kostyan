@@ -30,7 +30,6 @@ func NewRouter(m *manager.Manager) Router {
 	cameraGroup := router.Group("/camera")
 	{
 		cameraGroup.POST("", apiController.AddCamera)
-		cameraGroup.PUT("", apiController.AddCamera)
 		cameraGroup.GET("/count", apiController.GetCount)
 		cameraGroup.GET("/:id", apiController.GetCamera)
 		cameraGroup.GET("/:id/fps", apiController.GetReaderFPS)

@@ -37,14 +37,20 @@ class Event:
 class Tracker:
     similarity: float = 0.75
     move_threshold: float = 0.08
-    missing_frames: int = 3
+    missing_frames: int = 6
+    new_confidence: float = 0.4
+    track_confidence: float = 0.2
 
     def __post_init__(self):
         if not 0 < self.similarity <= 1 or not 0 < self.move_threshold <= 1 or self.missing_frames < 1:
             raise ValueError("Invalid MATCH_SIMILARITY, MOVE_THRESHOLD or MISSING_FRAMES")
+        if not 0 < self.track_confidence <= self.new_confidence <= 1:
+            raise ValueError("Expected 0 < YOLO_TRACK_CONFIDENCE <= YOLO_CONFIDENCE <= 1")
 
-    def _matches(self, tracks: list[Track], detections: list[Detection]) -> dict[int, int]:
-        """One-to-one assignment, even when several objects share a label."""
+    def _matches(
+        self, tracks: list[Track], detections: list[Detection], *, nearby_only: bool = False
+    ) -> dict[str, int]:
+        """Assign each track ID at most one detection, without reusing detections."""
         if not tracks or not detections:
             return {}
 
@@ -55,34 +61,45 @@ class Tracker:
             for j, detection in enumerate(detections):
                 if track.last.label != detection.label or scores[i, j] < self.similarity:
                     scores[i, j] = 0
-                else:
-                    # Prefer the nearest of visually similar candidates. Allow large jumps.
-                    scores[i, j] += 0.2 * (1 - min(1, dist(track.last.center, detection.center)))
+                    continue
+                distance = dist(track.last.center, detection.center)
+                if nearby_only and distance >= self.move_threshold:
+                    scores[i, j] = 0
+                    continue
+                scores[i, j] += 0.2 * (1 - min(1, distance))
         rows, cols = linear_sum_assignment(scores, maximize=True)
-        return {i: j for i, j in zip(rows, cols) if scores[i, j] > 0}
+        return {tracks[i].id: j for i, j in zip(rows, cols) if scores[i, j] > 0}
 
     def update(
         self, tracks: list[Track], detections: list[Detection], photo_id: UUID
     ) -> tuple[list[Track], list[Event]]:
-        matches = self._matches(tracks, detections)
+        strong = [d for d in detections if d.confidence >= self.new_confidence]
+        weak = [d for d in detections if self.track_confidence <= d.confidence < self.new_confidence]
+        matches = self._matches(tracks, strong)
+        remaining = [track for track in tracks if track.id not in matches]
+        confirmed = self._matches(remaining, weak, nearby_only=True)
         matched = set(matches.values())
         current, events = [], []
-        for i, track in enumerate(tracks):
-            if i not in matches:
+        for track in tracks:
+            if track.id in confirmed:
+                # Keep the reliable box and embedding so weak matches cannot drift.
+                current.append(replace(track, missed=0))
+                continue
+            if track.id not in matches:
                 if track.missed + 1 >= self.missing_frames:
                     events.append(Event("disappeared", track))
                 else:
                     current.append(replace(track, missed=track.missed + 1))
                 continue
 
-            detection = detections[matches[i]]
+            detection = strong[matches[track.id]]
             updated = replace(track, last=detection, missed=0)
             if dist(track.anchor, detection.center) >= self.move_threshold:
                 updated = replace(updated, anchor=detection.center)
                 events.append(Event("moved", updated))
             current.append(updated)
 
-        for j, detection in enumerate(detections):
+        for j, detection in enumerate(strong):
             if j not in matched:
                 track = Track(str(uuid5(photo_id, str(j))), detection, detection.center)
                 current.append(track)

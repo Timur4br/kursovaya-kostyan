@@ -21,11 +21,13 @@ def main():
     tracker = Tracker(
         similarity=float(os.getenv("MATCH_SIMILARITY", "0.75")),
         move_threshold=float(os.getenv("MOVE_THRESHOLD", "0.08")),
-        missing_frames=int(os.getenv("MISSING_FRAMES", "3")),
+        missing_frames=int(os.getenv("MISSING_FRAMES", "6")),
+        new_confidence=float(os.getenv("YOLO_CONFIDENCE", "0.4")),
+        track_confidence=float(os.getenv("YOLO_TRACK_CONFIDENCE", "0.2")),
     )
     detector = Detector(
         os.getenv("YOLO_MODEL", "yolo11n.pt"), os.getenv("MODEL_DEVICE", "auto"),
-        int(os.getenv("YOLO_IMGSZ", "512")), float(os.getenv("YOLO_CONFIDENCE", "0.4")),
+        int(os.getenv("YOLO_IMGSZ", "640")), tracker.track_confidence,
     )
     redis = Redis.from_url(
         "redis://" + os.environ["DRAGONFLY_URL"], socket_timeout=5,

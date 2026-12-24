@@ -1,6 +1,6 @@
 x-db-environment: &db-environment
   DB_HOST: db
-  DB_PORT: 5432
+  DB_PORT: ${POSTGRES_PORT}
   DB_NAME: ${POSTGRES_DB:?Fill POSTGRES_DB in .env}
   DB_USER: ${POSTGRES_USER:?Fill POSTGRES_USER in .env}
   DB_PASSWORD: ${POSTGRES_PASSWORD:?Fill POSTGRES_PASSWORD in .env}
@@ -14,7 +14,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?Fill POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Fill POSTGRES_PASSWORD in .env}
     ports:
-      - "${POSTGRES_PORT}:5432"
+      - "${POSTGRES_PORT}:${POSTGRES_PORT}"
     volumes:
       - ${POSTGRES_DATA_FOLDER}:/var/lib/postgresql/data
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
@@ -35,6 +35,10 @@ services:
       LOGS_FILE_PATH: ${LOGS_FILE_PATH_API_GATEWAY}
       URL_SERVER: 0.0.0.0:${API_PORT}
       READER_RTSP_URL: http://reader_rtsp:${READER_RTSP_INTERNAL_PORT}
+      MINIO_ENDPOINT: minio:${MINIO_PORT:-9000}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kostyan}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-kostyan-local}
+      MINIO_BUCKET: ${MINIO_BUCKET:-frames}
     ports:
       - "${API_PORT}:${API_PORT}"
     depends_on:
@@ -76,16 +80,16 @@ services:
 
   minio:
     image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
-    command: server /home/minio/data --console-address ":9001"
+    command: server /home/minio/data --console-address ":${MINIO_CONSOLE_PORT:-9001}"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kostyan}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-kostyan-local}
     volumes:
       - minio_data:/home/minio
     ports:
-      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:${MINIO_CONSOLE_PORT:-9001}"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${MINIO_PORT:-9000}/minio/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -103,16 +107,17 @@ services:
       <<: *db-environment
       DRAGONFLY_URL: dragonfly:${DRAGONFLY_INTERNAL_PORT}
       DRAGONFLY_QUEUE: ${DRAGONFLY_QUEUE_IMAGES:-images}
-      MINIO_ENDPOINT: minio:9000
+      MINIO_ENDPOINT: minio:${MINIO_PORT:-9000}
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kostyan}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-kostyan-local}
       MINIO_BUCKET: ${MINIO_BUCKET:-frames}
       MODEL_DEVICE: ${MODEL_DEVICE:-auto}
-      YOLO_IMGSZ: ${YOLO_IMGSZ:-512}
+      YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.4}
+      YOLO_TRACK_CONFIDENCE: ${YOLO_TRACK_CONFIDENCE:-0.2}
       MATCH_SIMILARITY: ${MATCH_SIMILARITY:-0.75}
       MOVE_THRESHOLD: ${MOVE_THRESHOLD:-0.08}
-      MISSING_FRAMES: ${MISSING_FRAMES:-3}
+      MISSING_FRAMES: ${MISSING_FRAMES:-6}
     restart: unless-stopped
 
   redis_commander:

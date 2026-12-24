@@ -658,6 +658,54 @@
                 }
             }
         },
+        "/api/event/{uuid}/frame": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "Event"
+                ],
+                "summary": "Get the original JPEG frame for an event.",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Event UUID",
+                        "name": "uuid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid event UUID"
+                    },
+                    "404": {
+                        "description": "Event or frame not found"
+                    },
+                    "500": {
+                        "description": "Database error"
+                    },
+                    "503": {
+                        "description": "Frame storage unavailable"
+                    },
+                    "504": {
+                        "description": "Frame request timed out"
+                    }
+                }
+            }
+        },
         "/api/object": {
             "post": {
                 "security": [

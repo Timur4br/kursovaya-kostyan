@@ -61,8 +61,9 @@ class PipelineTest(unittest.TestCase):
         ).fetchall()
 
     def test_models_queue_and_storage(self):
-        detector = Detector(os.environ["YOLO_MODEL"], "auto", 512, 0.4)
-        worker = Worker(self.redis, self.queue, detector, Tracker(missing_frames=1), self.store)
+        tracker = Tracker(missing_frames=1)
+        detector = Detector(os.environ["YOLO_MODEL"], "auto", 640, tracker.track_confidence)
+        worker = Worker(self.redis, self.queue, detector, tracker, self.store)
         camera2 = self.create_camera()
         jpeg = (ASSETS / "bus.jpg").read_bytes()
         blank = cv2.imencode(".jpg", np.zeros((300, 400, 3), dtype=np.uint8))[1].tobytes()
@@ -100,6 +101,22 @@ class PipelineTest(unittest.TestCase):
             response = self.store.minio.get_object(self.queue, f"{event[3]}.jpg")
             with response:
                 self.assertEqual(response.read(), expected)
+
+    def test_weak_confirmation_resets_misses_without_saving_a_new_event(self):
+        strong = Detection("cup", 0.43, (0.8, 0.3, 1.0, 0.6), [1.0] + [0.0] * 511)
+        weak = Detection("cup", 0.27, (0.81, 0.3, 1.0, 0.6), strong.embedding)
+        detector = Mock()
+        detector.detect.side_effect = [[weak], [strong], [], [weak], [], []]
+        tracker = Tracker(missing_frames=2)
+        for second in range(1, 7):
+            self.redis.rpush(self.queue, message(self.camera, second, b"frame"))
+            Worker(self.redis, self.queue, detector, tracker, self.store).process_one()
+
+        rows = self.rows(self.camera)
+        self.assertEqual([(r[0], r[5].second) for r in rows], [("appeared", 2), ("disappeared", 6)])
+        self.assertEqual(rows[0][2], rows[1][2])
+        self.assertEqual(rows[1][4], list(strong.bbox))
+        self.assertEqual(len(list(self.store.minio.list_objects(self.queue))), 2)
 
     def test_unknown_camera_does_not_block_queue(self):
         detector = Mock()

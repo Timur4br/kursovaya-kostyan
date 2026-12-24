@@ -1,6 +1,7 @@
 package pg_dao
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -47,6 +48,13 @@ func scanEvent(row interface{ Scan(...any) error }) (*entities.Event, error) {
 	}
 	event.Embedding = embedding.Slice()
 	return event, nil
+}
+
+func (d *EventDAO) GetPhotoUUID(ctx context.Context, eventUUID string) (string, error) {
+	query := fmt.Sprintf("SELECT photo_uuid FROM %s WHERE uuid = $1", d.tableName)
+	var photoUUID string
+	err := d.db.QueryRowContext(ctx, query, eventUUID).Scan(&photoUUID)
+	return photoUUID, err
 }
 
 func (d *EventDAO) GetEventByUUID(uuid string) (*entities.Event, error) {

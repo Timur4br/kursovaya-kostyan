@@ -9,12 +9,14 @@ import (
 )
 
 type EventService struct {
-	dao *pgDAO.EventDAO
+	dao    *pgDAO.EventDAO
+	frames *frameStore
 }
 
 func NewEventService(dao *pgDAO.EventDAO) *EventService {
 	return &EventService{
-		dao: dao,
+		dao:    dao,
+		frames: newFrameStore(),
 	}
 }
 

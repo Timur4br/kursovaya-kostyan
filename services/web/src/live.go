@@ -65,12 +65,15 @@ func hostCameraSource(source *url.URL, gateway string) *url.URL {
 
 func ffmpegArguments(source *url.URL) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1",
-		"-rw_timeout", "12000000", "-protocol_whitelist", "http,https,tcp,tls,udp,rtp,crypto"}
+		"-protocol_whitelist", "http,https,tcp,tls,udp,rtp,crypto"}
+	// FFmpeg's RTSP demuxer rejects the HTTP protocol option rw_timeout.
 	if source.Scheme == "rtsp" || source.Scheme == "rtsps" {
 		args = append(args, "-rtsp_transport", "tcp", "-timeout", "12000000")
+	} else {
+		args = append(args, "-rw_timeout", "12000000")
 	}
 	return append(args, "-i", source.String(), "-map", "0:v:0", "-an", "-vf", "fps=10,scale=960:540:force_original_aspect_ratio=decrease",
-		"-threads", "1", "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg", "-boundary_tag", "frame", "pipe:1")
+		"-threads", "1", "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg", "-boundary_tag", "frame", "-flush_packets", "1", "pipe:1")
 }
 
 func (h *liveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -151,14 +154,19 @@ func (h *liveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	firstFrameTimeout := time.AfterFunc(15*time.Second, cancel)
 	defer firstFrameTimeout.Stop()
 	first := make([]byte, 32768)
-	n, err := output.Read(first)
+	n, _ := output.Read(first)
 	firstFrameTimeout.Stop()
 	if n == 0 {
+		if r.Context().Err() != nil {
+			return
+		}
+		if ctx.Err() != nil {
+			http.Error(w, "Camera stream timed out", http.StatusGatewayTimeout)
+			return
+		}
 		http.Error(w, "Cannot open camera stream", http.StatusBadGateway)
 		return
 	}
-	// A preview is long-lived; it must not inherit the server's normal response deadline.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=frame")
 	w.Header().Set("Cache-Control", "no-store")
 	writer := liveWriter{ResponseWriter: w}
@@ -171,6 +179,8 @@ func (h *liveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type liveWriter struct{ http.ResponseWriter }
 
 func (w liveWriter) Write(data []byte) (int, error) {
+	// Allow long previews while still freeing the slot if a viewer stops reading.
+	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(30 * time.Second))
 	n, err := w.ResponseWriter.Write(data)
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
