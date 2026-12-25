@@ -1,0 +1,13 @@
+digraph G {
+graph[bgcolor="white",pad="0.18",ranksep="0.36",nodesep="0.32",fontname="Arial"]
+node[fontname="Arial",fontsize=16,shape=box,style="rounded,filled",fillcolor="#f4f7f5",color="#436b56",fontcolor="#192e26",penwidth=1.5,margin="0.19,0.11"]
+edge[fontname="Arial",fontcolor="#20372e",fontsize=13,color="#496453",arrowsize=0.8,penwidth=1.4]
+ rankdir=LR
+u[label="Пользователь",shape=ellipse,fillcolor="#dcebe1"]
+a[label="Подключить камеру\nи задать частоту кадров"]
+b[label="Открыть прямой эфир"]
+c[label="Выбрать камеру\nи период поиска"]
+d[label="Исключить лишние классы\nи отсортировать события"]
+e[label="Открыть кадр\nпо миниатюре",fillcolor="#dcebe1"]
+u->a;u->b;u->c;c->d;d->e;c->e[style=dashed]
+}

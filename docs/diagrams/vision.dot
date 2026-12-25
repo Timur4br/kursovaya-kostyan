@@ -1,0 +1,16 @@
+digraph G {
+graph[bgcolor="white",pad="0.18",ranksep="0.36",nodesep="0.32",fontname="Arial"]
+node[fontname="Arial",fontsize=16,shape=box,style="rounded,filled",fillcolor="#f4f7f5",color="#436b56",fontcolor="#192e26",penwidth=1.5,margin="0.19,0.11"]
+edge[fontname="Arial",fontcolor="#20372e",fontsize=13,color="#496453",arrowsize=0.8,penwidth=1.4]
+
+a[label="Декодирование JPEG"]
+b[label="YOLO11n\nКласс, рамка и уверенность"]
+c[label="Фрагмент RGB\n224 × 224 пикселя"]
+d[label="ResNet-18\n512 нормированных признаков"]
+e[label="Треки этой камеры\nиз Dragonfly"]
+f[label="Фильтр по классу и сходству"]
+g[label="Взаимно однозначное назначение\nс учётом расстояния"]
+h[label="Обновление треков и событий",fillcolor="#dcebe1"]
+a->b->c->d->f->g->h;e->f
+{rank=same;e;d}
+}
